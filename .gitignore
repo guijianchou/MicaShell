@@ -1,0 +1,23 @@
+**/bin/
+**/obj/
+.vs/
+artifacts/
+*.user
+*.suo
+TestResults/
+
+# Local runtimes, test fixtures and caches
+**/.venv/
+**/.runs/
+**/__pycache__/
+*.py[cod]
+node_modules/
+*.log
+*.dmp
+
+# Portable application data and machine-local settings
+Data/
+portable.flag
+.env
+.env.*
+!.env.example

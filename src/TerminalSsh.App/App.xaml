@@ -1,0 +1,44 @@
+<Application x:Class="TerminalSsh.App.App"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+ <Application.Resources>
+  <ResourceDictionary>
+   <ResourceDictionary.MergedDictionaries><XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" /></ResourceDictionary.MergedDictionaries>
+   <ResourceDictionary.ThemeDictionaries>
+    <ResourceDictionary x:Key="Dark">
+     <SolidColorBrush x:Key="WorkspaceSurfaceBrush" Color="#20242A"/>
+     <SolidColorBrush x:Key="WorkspaceDividerBrush" Color="#343A42"/>
+     <SolidColorBrush x:Key="WorkspaceMutedBrush" Color="#A5AFBC"/>
+     <SolidColorBrush x:Key="WorkspaceAccentBrush" Color="#79D9C1"/>
+     <SolidColorBrush x:Key="AccentMintBrush" Color="#79D9C1"/>
+    </ResourceDictionary>
+    <ResourceDictionary x:Key="Light">
+     <SolidColorBrush x:Key="WorkspaceSurfaceBrush" Color="#F5F7FA"/>
+     <SolidColorBrush x:Key="WorkspaceDividerBrush" Color="#DFE4EA"/>
+     <SolidColorBrush x:Key="WorkspaceMutedBrush" Color="#566373"/>
+     <SolidColorBrush x:Key="WorkspaceAccentBrush" Color="#087F6B"/>
+     <SolidColorBrush x:Key="AccentMintBrush" Color="#087F6B"/>
+    </ResourceDictionary>
+   </ResourceDictionary.ThemeDictionaries>
+   <FontFamily x:Key="ContentControlThemeFontFamily">Segoe UI Variable</FontFamily>
+   <Style TargetType="TextBlock">
+    <Setter Property="FontFamily" Value="{ThemeResource ContentControlThemeFontFamily}"/>
+   </Style>
+   <Style x:Key="WorkspaceToolButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="BorderThickness" Value="0"/>
+    <Setter Property="Padding" Value="8,5"/>
+    <Setter Property="MinWidth" Value="30"/>
+    <Setter Property="MinHeight" Value="30"/>
+    <Setter Property="CornerRadius" Value="4"/>
+    <Setter Property="FontSize" Value="12"/>
+   </Style>
+   <Style x:Key="WorkspaceToggleButtonStyle" TargetType="ToggleButton" BasedOn="{StaticResource DefaultToggleButtonStyle}">
+    <Setter Property="Padding" Value="8,5"/>
+    <Setter Property="MinHeight" Value="30"/>
+    <Setter Property="CornerRadius" Value="4"/>
+    <Setter Property="FontSize" Value="12"/>
+   </Style>
+  </ResourceDictionary>
+ </Application.Resources>
+</Application>

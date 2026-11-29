@@ -1,0 +1,489 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
+using Renci.SshNet.Common;
+using System.Net.Sockets;
+using TerminalSsh.Core;
+
+namespace TerminalSsh.App;
+
+/// <summary>A read-only inspector with its own SSH exec connection and visible-only polling.</summary>
+internal sealed class ServerMonitorPane : UserControl, IAsyncDisposable
+{
+    private readonly ConnectionProfile _profile;
+    private Credentials _credentials;
+    private readonly KnownHostsStore _knownHosts;
+    private readonly Func<HostKeyChallenge, Task<HostKeyDecision>> _confirmHostKey;
+    private readonly TextBlock _status = Label("", 11);
+    private readonly TextBlock _hostname = Label("—", 14);
+    private readonly TextBlock _operatingSystem = Label("—", 12);
+    private readonly TextBlock _kernel = Label("—", 11);
+    private readonly TextBlock _cpuModel = Label("—", 12);
+    private readonly TextBlock _cpuCores = Label("—", 11);
+    private readonly TextBlock _uptime = Label("—", 12);
+    private readonly TextBlock _load = Label("—", 12);
+    private readonly TextBlock _cpu = Value();
+    private readonly TextBlock _memory = Value();
+    private readonly TextBlock _disk = Value();
+    private readonly TextBlock _memoryDetail = Label("—", 11);
+    private readonly TextBlock _diskDetail = Label("—", 11);
+    private readonly TextBlock _receive = Label("—", 13);
+    private readonly TextBlock _send = Label("—", 13);
+    private readonly TextBlock _updated = Label("", 11);
+    private readonly TextBlock _unavailable = Label("", 12);
+    private readonly ProgressBar _cpuBar = Bar(), _memoryBar = Bar(), _diskBar = Bar();
+    private readonly Polyline _cpuLine;
+    private readonly Grid _graph = new() { Height = 30, Margin = new Thickness(0, 4, 0, 0) };
+    private readonly Queue<double> _cpuHistory = new();
+    private readonly HashSet<Task> _workers = [];
+    private readonly SemaphoreSlim _pollGate = new(1, 1);
+    private CancellationTokenSource? _pollCancellation;
+    private SessionState _connectionState = SessionState.Disconnected;
+    private bool _active = true;
+    private bool _loaded;
+    private bool _disposed;
+    private int _generation;
+    private int _samples;
+    private int _consecutiveFailures;
+    private string? _failureLatch;
+    private string? _failureDetail;
+    private RemoteSystemInfo? _latest;
+    private static string T(string english, string chinese) => Localization.Text(english, chinese);
+
+    public ServerMonitorPane(ConnectionProfile profile, Credentials credentials, KnownHostsStore knownHosts,
+        Func<HostKeyChallenge, Task<HostKeyDecision>> confirmHostKey)
+    {
+        _profile = profile;
+        _credentials = credentials;
+        _knownHosts = knownHosts;
+        _confirmHostKey = confirmHostKey;
+        HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        VerticalContentAlignment = VerticalAlignment.Stretch;
+        Language = Localization.CurrentLanguage;
+        AutomationProperties.SetName(this, T("Server overview", "服务器概览"));
+
+        var body = new StackPanel { Spacing = 14, Padding = new Thickness(14, 14, 14, 14) };
+        var header = new Grid { ColumnSpacing = 8 };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.Children.Add(new FontIcon { Glyph = "\uE968", FontSize = 15, Opacity = .8 });
+        var title = Label(T("SERVER", "服务器"), 11);
+        title.CharacterSpacing = 100;
+        title.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+        Grid.SetColumn(title, 1); header.Children.Add(title);
+        body.Children.Add(header);
+
+        var identity = new StackPanel { Spacing = 5 };
+        _hostname.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+        _hostname.TextWrapping = TextWrapping.Wrap;
+        identity.Children.Add(_hostname);
+        identity.Children.Add(_operatingSystem);
+        _kernel.Opacity = .58;
+        identity.Children.Add(_kernel);
+        _status.Opacity = .68;
+        identity.Children.Add(_status);
+        _unavailable.TextWrapping = TextWrapping.Wrap;
+        _unavailable.Opacity = .7;
+        _unavailable.Visibility = Visibility.Collapsed;
+        identity.Children.Add(_unavailable);
+        body.Children.Add(identity);
+        body.Children.Add(Divider());
+
+        var cpuSection = Metric(T("CPU", "CPU"), _cpu, _cpuBar);
+        _cpuLine = (Polyline)Microsoft.UI.Xaml.Markup.XamlReader.Load(
+            "<Polyline xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' Stroke='{ThemeResource WorkspaceAccentBrush}' StrokeThickness='1.5' StrokeLineJoin='Round' IsHitTestVisible='False' />");
+        _cpuLine.Points = new PointCollection();
+        _graph.Children.Add(_cpuLine);
+        _graph.SizeChanged += (_, _) => DrawHistory();
+        ToolTipService.SetToolTip(_graph, T("Recent CPU samples; updates every 3 seconds while this tab is visible.", "最近的 CPU 采样，当前标签可见时每 3 秒更新。"));
+        cpuSection.Children.Add(_graph);
+        _cpuModel.Opacity = .7;
+        _cpuModel.TextWrapping = TextWrapping.Wrap;
+        cpuSection.Children.Add(_cpuModel);
+        _cpuCores.Opacity = .58;
+        cpuSection.Children.Add(_cpuCores);
+        body.Children.Add(cpuSection);
+
+        var memorySection = Metric(T("MEMORY", "内存"), _memory, _memoryBar);
+        _memoryDetail.Opacity = .65;
+        memorySection.Children.Add(_memoryDetail);
+        body.Children.Add(memorySection);
+        var diskSection = Metric(T("ROOT DISK", "根目录磁盘"), _disk, _diskBar);
+        _diskDetail.Opacity = .65;
+        diskSection.Children.Add(_diskDetail);
+        body.Children.Add(diskSection);
+        body.Children.Add(Divider());
+
+        var network = new StackPanel { Spacing = 10 };
+        network.Children.Add(SectionLabel(T("NETWORK", "网络")));
+        network.Children.Add(DetailRow(T("↓ Receive", "↓ 接收"), _receive));
+        network.Children.Add(DetailRow(T("↑ Send", "↑ 发送"), _send));
+        ToolTipService.SetToolTip(network, T("Total receive and send rates across remote non-loopback interfaces.", "远端所有非回环网络接口的接收和发送总速率。"));
+        body.Children.Add(network);
+        body.Children.Add(Divider());
+        var system = new StackPanel { Spacing = 10 };
+        system.Children.Add(DetailRow(T("Uptime", "运行时间"), _uptime));
+        system.Children.Add(DetailRow(T("Load", "负载"), _load));
+        ToolTipService.SetToolTip(_load, T("System load average over 1, 5 and 15 minutes.", "过去 1、5、15 分钟的系统平均负载。"));
+        body.Children.Add(system);
+        _updated.Opacity = .5;
+        _updated.TextWrapping = TextWrapping.Wrap;
+        body.Children.Add(_updated);
+        Content = new ScrollViewer
+        {
+            Content = body, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch
+        };
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
+        ClearMetrics(T("Connect to view server details", "连接后显示服务器详情"));
+    }
+
+    public void SetActive(bool active)
+    {
+        if (_disposed || _active == active) return;
+        _active = active;
+        ReconcilePolling();
+    }
+
+    public void SetConnectionState(SessionState state)
+    {
+        if (_disposed || _connectionState == state) return;
+        _connectionState = state;
+        // Only a terminal connection transition clears a permanent monitor failure.
+        // Hiding/showing the inspector must not repeat rejected authentication.
+        _failureLatch = _failureDetail = null;
+        _consecutiveFailures = 0;
+        StopPolling();
+        ClearMetrics(state switch
+        {
+            SessionState.Connected => T("Reading server details…", "正在读取服务器详情…"),
+            SessionState.Connecting => T("Connecting…", "正在连接…"),
+            SessionState.Reconnecting => T("Reconnecting…", "正在重连…"),
+            SessionState.Faulted => T("Connection unavailable", "连接不可用"),
+            _ => T("Disconnected", "已断开")
+        });
+        ReconcilePolling();
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e) { _loaded = true; ReconcilePolling(); }
+    private void OnUnloaded(object sender, RoutedEventArgs e) { _loaded = false; StopPolling(); }
+
+    private void ReconcilePolling()
+    {
+        if (_disposed || !_active || !_loaded || _connectionState != SessionState.Connected)
+        {
+            StopPolling();
+            if (!_disposed && _connectionState == SessionState.Connected)
+            {
+                if (_failureLatch is not null) ShowLatchedFailure();
+                else ClearMetrics(T("Paused while this tab is hidden", "标签隐藏时暂停监控"));
+            }
+            return;
+        }
+        if (_failureLatch is not null) { ShowLatchedFailure(); return; }
+        if (_pollCancellation is not null) return;
+        ClearMetrics(T("Reading server details…", "正在读取服务器详情…"));
+        var generation = ++_generation;
+        var cancellation = new CancellationTokenSource();
+        _pollCancellation = cancellation;
+        var worker = PollAsync(generation, cancellation);
+        _workers.Add(worker);
+        _ = ObserveWorkerAsync(worker);
+    }
+
+    private async Task ObserveWorkerAsync(Task worker)
+    {
+        try { await worker; }
+        catch (Exception ex) { App.LogException(ex); }
+        finally { _workers.Remove(worker); }
+    }
+
+    private void StopPolling()
+    {
+        ++_generation;
+        var previous = _pollCancellation;
+        _pollCancellation = null;
+        previous?.Cancel();
+    }
+
+    private bool IsCurrent(int generation, CancellationToken ct) =>
+        !_disposed && _loaded && _active && _connectionState == SessionState.Connected && generation == _generation && !ct.IsCancellationRequested;
+
+    private async Task PollAsync(int generation, CancellationTokenSource cancellation)
+    {
+        var ct = cancellation.Token;
+        RemoteWorkspaceService? remote = null;
+        var entered = false;
+        try
+        {
+            // A newly visible generation must wait for its predecessor to close the
+            // SSH connection, including any cancelled authentication or exec request.
+            await _pollGate.WaitAsync(ct);
+            entered = true;
+            if (!IsCurrent(generation, ct)) return;
+            remote = new RemoteWorkspaceService(_profile, _credentials, _knownHosts, _confirmHostKey);
+            while (IsCurrent(generation, ct))
+            {
+                var nextDelay = TimeSpan.FromSeconds(3);
+                try
+                {
+                    // Monitoring opens an SSH exec connection; it does not require an SFTP subsystem.
+                    var info = await remote.GetSystemInfoAsync(ct);
+                    if (!IsCurrent(generation, ct)) return;
+                    if (!info.IsSupported)
+                    {
+                        LatchFailure((string.IsNullOrWhiteSpace(info.Message)
+                            ? T("Server metrics are unavailable on this host.", "此主机无法提供服务器指标。") : info.Message)
+                            + T(" Reconnect SSH to try again.", " 重新连接 SSH 后重试。"));
+                        return;
+                    }
+                    _consecutiveFailures = 0;
+                    RenderSample(info);
+                    if (_samples == 1 && (info.CpuPercent is null || info.NetworkReceiveBytesPerSecond is null || info.NetworkSendBytesPerSecond is null))
+                        nextDelay = TimeSpan.FromSeconds(1);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+                catch (Exception ex)
+                {
+                    if (!IsCurrent(generation, ct)) return;
+                    ++_consecutiveFailures;
+                    if (!TryGetRetryDelay(ex, _consecutiveFailures, out nextDelay))
+                    {
+                        var reason = ex switch
+                        {
+                            HostKeyRejectedException => T("Server identity could not be verified. Check the host key, then reconnect SSH to retry monitoring.", "无法验证服务器身份。请核对主机密钥，然后重新连接 SSH 以重试监控。"),
+                            SshAuthenticationException => T("Monitoring authentication failed. Check the credentials, then reconnect SSH to retry.", "监控身份验证失败。请检查凭据，然后重新连接 SSH 重试。"),
+                            ArgumentException or InvalidDataException or FileNotFoundException or DirectoryNotFoundException or UnauthorizedAccessException or SshPassPhraseNullOrEmptyException =>
+                                T("The monitor configuration or private key is invalid. Correct it, then reconnect SSH to retry.", "监控配置或私钥无效。请修正后重新连接 SSH 重试。"),
+                            _ => T("Monitoring stopped after a connection error. Reconnect SSH to try again.", "连接错误后监控已停止。请重新连接 SSH 后重试。")
+                        };
+                        LatchFailure(reason, ex.Message);
+                        return;
+                    }
+                    ShowUnavailable(T($"Server details could not be read. Retrying in {nextDelay.TotalSeconds:0}s ({_consecutiveFailures}/3).",
+                        $"无法读取服务器详情，{nextDelay.TotalSeconds:0} 秒后重试（{_consecutiveFailures}/3）。"));
+                    ToolTipService.SetToolTip(_unavailable, ex.Message);
+                }
+                await Task.Delay(nextDelay, ct);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        finally
+        {
+            try { if (remote is not null) await remote.DisposeAsync(); }
+            catch (Exception ex) { App.LogException(ex); }
+            if (entered) _pollGate.Release();
+            if (ReferenceEquals(_pollCancellation, cancellation)) _pollCancellation = null;
+            cancellation.Dispose();
+        }
+    }
+
+    private static bool TryGetRetryDelay(Exception error, int consecutiveFailures, out TimeSpan delay)
+    {
+        delay = TimeSpan.Zero;
+        if (error is HostKeyRejectedException or SshAuthenticationException or ArgumentException
+            or InvalidDataException or FileNotFoundException or DirectoryNotFoundException
+            or UnauthorizedAccessException or SshPassPhraseNullOrEmptyException)
+            return false;
+        if (consecutiveFailures is < 1 or > 3 || error is not (SocketException or IOException or TimeoutException or SshOperationTimeoutException or SshConnectionException))
+            return false;
+        delay = TimeSpan.FromSeconds(3 * (1 << (consecutiveFailures - 1)));
+        return true;
+    }
+
+    private void LatchFailure(string message, string? detail = null)
+    {
+        _failureLatch = message;
+        _failureDetail = detail;
+        ShowLatchedFailure();
+    }
+
+    private void ShowLatchedFailure()
+    {
+        ShowUnavailable(_failureLatch!);
+        ToolTipService.SetToolTip(_unavailable, _failureDetail);
+    }
+
+    private void RenderSample(RemoteSystemInfo info)
+    {
+        _latest = info;
+        ++_samples;
+        _unavailable.Visibility = Visibility.Collapsed;
+        _status.Text = T("Live · every 3 seconds", "实时 · 每 3 秒更新");
+        SetText(_hostname, info.Hostname);
+        SetText(_operatingSystem, info.OperatingSystem);
+        SetText(_kernel, string.Join(" · ", new[] { info.Kernel, info.Architecture }.Where(value => !string.IsNullOrWhiteSpace(value))));
+        SetText(_cpuModel, info.CpuModel);
+        SetText(_cpuCores, info.CpuCores is { } cores ? T($"{cores} logical {(cores == 1 ? "processor" : "processors")}", $"{cores} 个逻辑处理器") : "");
+        SetText(_uptime, info.Uptime);
+        SetText(_load, info.LoadAverage);
+        if (info.CpuPercent is { } cpu && double.IsFinite(cpu))
+        {
+            var value = Math.Clamp(cpu, 0, 100);
+            _cpu.Text = $"{value:F1}%";
+            SetBar(_cpuBar, value);
+            _cpuHistory.Enqueue(value);
+            while (_cpuHistory.Count > 30) _cpuHistory.Dequeue();
+            DrawHistory();
+        }
+        else
+        {
+            _cpu.Text = T("Sampling…", "采样中…");
+            _cpu.FontSize = 13;
+            SetBar(_cpuBar, null);
+        }
+        if (info.CpuPercent is not null) _cpu.FontSize = 20;
+        SetCapacity(_memory, _memoryDetail, _memoryBar, info.MemoryUsedBytes, info.MemoryTotalBytes);
+        SetCapacity(_disk, _diskDetail, _diskBar, info.DiskUsedBytes, info.DiskTotalBytes);
+        _receive.Text = FormatRate(info.NetworkReceiveBytesPerSecond);
+        _send.Text = FormatRate(info.NetworkSendBytesPerSecond);
+        _updated.Text = T($"Updated {DateTime.Now:T}", $"更新于 {DateTime.Now:T}");
+    }
+
+    private void ShowUnavailable(string detail)
+    {
+        ClearMetrics(T("Unavailable", "不可用"));
+        _unavailable.Text = detail;
+        _unavailable.Visibility = Visibility.Visible;
+    }
+
+    private void ClearMetrics(string status)
+    {
+        _latest = null;
+        _samples = 0;
+        _status.Text = status;
+        foreach (var text in new[] { _hostname, _operatingSystem, _kernel, _cpuModel, _cpuCores, _uptime, _load, _cpu, _memory, _disk, _memoryDetail, _diskDetail, _receive, _send })
+        {
+            text.Text = "—";
+            if (text != _load) ToolTipService.SetToolTip(text, null);
+        }
+        _cpu.FontSize = 20;
+        _updated.Text = "";
+        _unavailable.Text = "";
+        ToolTipService.SetToolTip(_unavailable, null);
+        _unavailable.Visibility = Visibility.Collapsed;
+        foreach (var bar in new[] { _cpuBar, _memoryBar, _diskBar }) SetBar(bar, null);
+        _cpuHistory.Clear();
+        _cpuLine.Points.Clear();
+    }
+
+    private void DrawHistory()
+    {
+        var points = new PointCollection();
+        var samples = _cpuHistory.ToArray();
+        if (samples.Length >= 2)
+        {
+            var width = Math.Max(1, _graph.ActualWidth - 2);
+            for (var i = 0; i < samples.Length; i++)
+                points.Add(new Windows.Foundation.Point(1 + width * i / (samples.Length - 1), 28 - samples[i] * .26));
+        }
+        _cpuLine.Points = points;
+        AutomationProperties.SetName(_graph, T($"CPU history: {samples.Length} samples", $"CPU 历史：{samples.Length} 次采样"));
+    }
+
+    private static void SetCapacity(TextBlock value, TextBlock detail, ProgressBar bar, long? used, long? total)
+    {
+        if (used is { } usage && total is > 0)
+        {
+            var percent = Math.Clamp(100d * usage / total.Value, 0, 100);
+            value.Text = $"{percent:F0}%";
+            detail.Text = $"{FormatBytes(usage)} / {FormatBytes(total.Value)}";
+            SetBar(bar, percent);
+        }
+        else { value.Text = detail.Text = "—"; SetBar(bar, null); }
+    }
+
+    private static void SetBar(ProgressBar bar, double? value)
+    {
+        bar.Value = value ?? 0;
+        bar.Opacity = value is null ? .25 : 1;
+    }
+
+    private static string FormatRate(double? value) => value is { } rate && double.IsFinite(rate) && rate >= 0 ? FormatBytes(rate) + "/s" : "—";
+    private static string FormatBytes(double value) => value >= 1073741824 ? $"{value / 1073741824:F1} GB" : value >= 1048576 ? $"{value / 1048576:F1} MB" : value >= 1024 ? $"{value / 1024:F1} KB" : $"{value:F0} B";
+    private static void SetText(TextBlock target, string? value)
+    {
+        target.Text = string.IsNullOrWhiteSpace(value) ? "—" : value;
+        ToolTipService.SetToolTip(target, target.Text == "—" ? null : target.Text);
+    }
+    private static TextBlock Label(string text, double size) => new() { Text = text, FontSize = size, TextTrimming = TextTrimming.CharacterEllipsis };
+    private static TextBlock Value() => new() { Text = "—", FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+    private static TextBlock SectionLabel(string text) => new() { Text = text, FontSize = 11, CharacterSpacing = 60, Opacity = .65, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+    private static ProgressBar Bar() => new() { Minimum = 0, Maximum = 100, Value = 0, Height = 4, IsIndeterminate = false, HorizontalAlignment = HorizontalAlignment.Stretch };
+    private static Border Divider() => (Border)Microsoft.UI.Xaml.Markup.XamlReader.Load(
+        "<Border xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' Height='1' Background='{ThemeResource WorkspaceDividerBrush}' />");
+    private static StackPanel Metric(string label, TextBlock value, ProgressBar bar)
+    {
+        var panel = new StackPanel { Spacing = 7 };
+        var header = new Grid();
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var title = SectionLabel(label); title.VerticalAlignment = VerticalAlignment.Center;
+        header.Children.Add(title);
+        Grid.SetColumn(value, 1); header.Children.Add(value);
+        AutomationProperties.SetName(bar, label);
+        panel.Children.Add(header); panel.Children.Add(bar);
+        return panel;
+    }
+    private static Grid DetailRow(string name, TextBlock value)
+    {
+        var row = new Grid { ColumnSpacing = 8 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var label = Label(name, 12); label.Opacity = .65;
+        row.Children.Add(label);
+        value.HorizontalAlignment = HorizontalAlignment.Right;
+        Grid.SetColumn(value, 1); row.Children.Add(value);
+        AutomationProperties.SetName(value, name);
+        return row;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        Loaded -= OnLoaded;
+        Unloaded -= OnUnloaded;
+        StopPolling();
+        _credentials = new Credentials("", "");
+        var workers = _workers.ToArray();
+        foreach (var worker in workers)
+        {
+            try { await worker; }
+            catch (Exception ex) { App.LogException(ex); }
+        }
+        _workers.Clear();
+        _pollGate.Dispose();
+    }
+
+#if DEBUG
+    internal async Task VerifySmokeAsync()
+    {
+        // Deliberately do not invoke refresh: success requires automatic, visible-only polling.
+        var deadline = DateTime.UtcNow.AddSeconds(20);
+        while (DateTime.UtcNow < deadline)
+        {
+            if (_samples >= 3 && _latest is { IsSupported: true, CpuPercent: not null, MemoryTotalBytes: > 0, DiskTotalBytes: > 0,
+                    CpuCores: > 0, NetworkReceiveBytesPerSecond: not null, NetworkSendBytesPerSecond: not null }
+                && !string.IsNullOrWhiteSpace(_latest.Hostname) && !string.IsNullOrWhiteSpace(_latest.OperatingSystem)
+                && !string.IsNullOrWhiteSpace(_latest.CpuModel) && !string.IsNullOrWhiteSpace(_latest.LoadAverage)) return;
+            if (_failureLatch is not null) break;
+            await Task.Delay(100);
+        }
+        throw new InvalidOperationException($"Automatic server monitoring did not populate: state={_connectionState}, active={_active}, loaded={_loaded}, samples={_samples}, status={_status.Text}, detail={_unavailable.Text}");
+    }
+
+    internal object InspectMonitor() => new
+    {
+        active = _active, loaded = _loaded, state = _connectionState.ToString(), samples = _samples,
+        hostname = _hostname.Text, operatingSystem = _operatingSystem.Text, cpu = _cpu.Text,
+        memory = _memoryDetail.Text, disk = _diskDetail.Text, receive = _receive.Text, send = _send.Text,
+        historySamples = _cpuHistory.Count, status = _status.Text, width = ActualWidth, height = ActualHeight,
+        failureLatched = _failureLatch is not null, consecutiveFailures = _consecutiveFailures
+    };
+#endif
+}

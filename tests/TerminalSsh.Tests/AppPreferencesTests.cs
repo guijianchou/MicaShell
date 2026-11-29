@@ -1,0 +1,102 @@
+using System.Text.Json;
+using TerminalSsh.Core;
+using Xunit;
+
+namespace TerminalSsh.Tests;
+
+public sealed class AppPreferencesTests : IDisposable
+{
+    private readonly string _directory = Path.Combine(Path.GetTempPath(), "TerminalSsh.Tests", Guid.NewGuid().ToString("N"));
+
+    [Fact]
+    public async Task MissingPreferencesReturnEnglishDefaultsWithoutWriting()
+    {
+        var preferences = await new PreferencesStore(_directory).LoadAsync();
+        Assert.Equal(new AppPreferences(), preferences);
+        Assert.Equal("en-US", preferences.Language);
+        Assert.Null(preferences.Validate());
+        Assert.False(Directory.Exists(_directory));
+    }
+
+    [Fact]
+    public async Task AllSettingsRoundTripWithoutSecretFields()
+    {
+        var expected = new AppPreferences
+        {
+            Language = "zh-CN", Theme = "system", FontSize = 22, ScrollbackLines = 50000,
+            CursorBlink = false, CopyOnSelect = true, MinimizeToTray = true, CloseBehavior = "tray",
+            ConfirmOnExit = false, RememberWindowSize = false, WindowWidth = 1800, WindowHeight = 1000,
+            DefaultKeepAliveSeconds = 45, DefaultAutoReconnect = false, DefaultReconnectAttempts = 9
+        };
+        var store = new PreferencesStore(_directory);
+        await store.SaveAsync(expected);
+        Assert.Equal(expected, await store.LoadAsync());
+        using var document = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(_directory, "preferences.json")));
+        Assert.DoesNotContain(document.RootElement.EnumerateObject(), property =>
+            property.Name.Contains("password", StringComparison.OrdinalIgnoreCase) ||
+            property.Name.Contains("passphrase", StringComparison.OrdinalIgnoreCase) ||
+            property.Name.Contains("privatekey", StringComparison.OrdinalIgnoreCase));
+        Assert.Empty(Directory.EnumerateFiles(_directory, "*.tmp"));
+    }
+
+    [Theory]
+    [InlineData("{broken")]
+    [InlineData("{\"Language\":\"fr-FR\"}")]
+    [InlineData("null")]
+    [InlineData("{\"FontSize\":0}")]
+    public async Task InvalidExistingPreferencesCannotBeOverwritten(string content)
+    {
+        Directory.CreateDirectory(_directory);
+        var path = Path.Combine(_directory, "preferences.json");
+        await File.WriteAllTextAsync(path, content);
+        var store = new PreferencesStore(_directory);
+        await Assert.ThrowsAnyAsync<Exception>(() => store.LoadAsync());
+        await Assert.ThrowsAnyAsync<Exception>(() => store.SaveAsync(new()));
+        Assert.Equal(content, await File.ReadAllTextAsync(path));
+    }
+
+    [Fact]
+    public async Task InvalidReplacementDoesNotChangeValidPreferences()
+    {
+        var store = new PreferencesStore(_directory);
+        var original = new AppPreferences { Theme = "light" };
+        await store.SaveAsync(original);
+        await Assert.ThrowsAsync<InvalidDataException>(() => store.SaveAsync(original with { FontSize = 100 }));
+        Assert.Equal(original, await store.LoadAsync());
+    }
+
+    [Fact]
+    public void ValidationRejectsEveryUnsupportedChoiceAndOutOfRangeNumber()
+    {
+        var defaults = new AppPreferences();
+        var invalid = new[]
+        {
+            defaults with { Language = "fr-FR" }, defaults with { Theme = "auto" },
+            defaults with { CloseBehavior = "hide" }, defaults with { FontSize = 9 },
+            defaults with { FontSize = 27 }, defaults with { ScrollbackLines = 999 },
+            defaults with { ScrollbackLines = 100001 }, defaults with { WindowWidth = 799 },
+            defaults with { WindowHeight = 499 }, defaults with { WindowWidth = 7681 },
+            defaults with { WindowHeight = 4321 }, defaults with { DefaultKeepAliveSeconds = 4 },
+            defaults with { DefaultKeepAliveSeconds = 301 }, defaults with { DefaultReconnectAttempts = -1 },
+            defaults with { DefaultReconnectAttempts = 21 }
+        };
+        Assert.All(invalid, preferences => Assert.NotNull(preferences.Validate()));
+        Assert.Null((defaults with { FontSize = 10, ScrollbackLines = 1000, WindowWidth = 800, WindowHeight = 500,
+            DefaultKeepAliveSeconds = 5, DefaultReconnectAttempts = 0 }).Validate());
+        Assert.Null((defaults with { FontSize = 26, ScrollbackLines = 100000, WindowWidth = 7680, WindowHeight = 4320,
+            DefaultKeepAliveSeconds = 300, DefaultReconnectAttempts = 20 }).Validate());
+    }
+
+    [Fact]
+    public async Task ConcurrentWritesRemainValidCompleteSnapshots()
+    {
+        await Task.WhenAll(Enumerable.Range(10, 17).Select(size =>
+            new PreferencesStore(_directory).SaveAsync(new AppPreferences { FontSize = size })));
+        var saved = await new PreferencesStore(_directory).LoadAsync();
+        Assert.InRange(saved.FontSize, 10, 26);
+        Assert.Null(saved.Validate());
+        Assert.Empty(Directory.EnumerateFiles(_directory, "*.tmp"));
+    }
+
+    public void Dispose() { if (Directory.Exists(_directory)) Directory.Delete(_directory, recursive: true); }
+}

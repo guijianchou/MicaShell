@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/TerminalSsh.App/TerminalSsh.App.csproj" />
+    <Project Path="src/TerminalSsh.Core/TerminalSsh.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/TerminalSsh.Tests/TerminalSsh.Tests.csproj" />
+  </Folder>
+</Solution>
