@@ -9,8 +9,13 @@ public sealed record AppPreferences
     public int ScrollbackLines { get; init; } = 10000;
     public bool CursorBlink { get; init; } = true;
     public bool CopyOnSelect { get; init; }
+    public bool? UseSystemTray { get; init; }
+    public bool EnableDiagnosticLogging { get; init; }
+    // Read legacy 0.3.0 settings; an explicit unified choice always wins.
     public bool MinimizeToTray { get; init; }
     public string CloseBehavior { get; init; } = "exit";
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool KeepInTray => UseSystemTray ?? (MinimizeToTray || CloseBehavior == "tray");
     public bool ConfirmOnExit { get; init; } = true;
     public bool RememberWindowSize { get; init; } = true;
     public int WindowWidth { get; init; } = 1280;

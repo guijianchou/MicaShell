@@ -33,7 +33,7 @@ function boot(Backend) {
     addEventListener(type, callback) { handlers[type] = callback; }
   };
   const context = vm.createContext({
-    window: { chrome: { webview }, matchMedia: () => ({ matches: false }) },
+    window: { chrome: { webview }, matchMedia: () => ({ matches: false }), addEventListener(type, callback) { handlers[`window:${type}`] = callback; } },
     document: {
       getElementById: () => root,
       documentElement: { style: { setProperty() {} } },
@@ -48,7 +48,7 @@ function boot(Backend) {
     TextEncoder, Uint8Array, atob, btoa
   });
   vm.runInContext(source, context);
-  return { terminal, messages, document: context.document, root, receive: (data) => handlers.message({ data }) };
+  return { terminal, messages, document: context.document, root, receive: (data) => handlers.message({ data }), blur: () => handlers['window:blur']() };
 }
 
 test('announces a ready terminal and its initial dimensions', () => {
@@ -80,19 +80,106 @@ test('split UTF-8 output reaches xterm as unchanged byte chunks', () => {
   assert.equal(terminal.writes.length, 2);
 });
 
-test('native clipboard shortcuts do not send shell keystrokes or duplicate on keyup', () => {
-  const { terminal, messages } = boot();
+test('clipboard menu copy remains available and terminal control bytes reach the remote shell', () => {
+  const { terminal, messages, receive } = boot();
+  assert.equal(typeof terminal.key, 'function');
   terminal.selection = 'selected text';
-  const event = { ctrlKey: true, shiftKey: true, altKey: false, metaKey: false, repeat: false, preventDefault() {} };
-  assert.equal(terminal.key({ ...event, code: 'KeyC', type: 'keydown' }), false);
+  receive({ type: 'copy-selection' });
   assert.equal(messages.at(-1).type, 'copy');
   assert.equal(messages.at(-1).text, 'selected text');
+  terminal.selection = '';
   const count = messages.length;
-  terminal.key({ ...event, code: 'KeyC', type: 'keyup' });
+  receive({ type: 'copy-selection' });
   assert.equal(messages.length, count);
-  terminal.key({ ...event, code: 'KeyV', type: 'keydown' });
-  assert.equal(messages.at(-1).type, 'paste-request');
-  assert.equal(terminal.key({ ...event, shiftKey: false, code: 'KeyC', type: 'keydown' }), true);
+  terminal.input('\x03\t');
+  assert.equal(Buffer.from(messages.at(-1).data, 'base64').toString('utf8'), '\x03\t');
+});
+
+function keyEvent(code, overrides = {}) {
+  return { code, type: 'keydown', ctrlKey: true, shiftKey: false, altKey: false, metaKey: false, repeat: false,
+    prevented: false, preventDefault() { this.prevented = true; }, ...overrides };
+}
+
+test('Ctrl+C copies a selection once and consumes release after selection or modifiers change', () => {
+  const { terminal, messages } = boot();
+  terminal.selection = 'copy me';
+  const down = keyEvent('KeyC');
+  assert.equal(terminal.key(down), false);
+  assert.equal(down.prevented, true);
+  assert.equal(messages.at(-1).type, 'copy');
+  assert.equal(messages.at(-1).text, 'copy me');
+  const count = messages.length;
+  terminal.selection = '';
+  assert.equal(terminal.key(keyEvent('KeyC', { repeat: true })), false);
+  assert.equal(terminal.key(keyEvent('KeyC', { type: 'keypress' })), false);
+  assert.equal(terminal.key(keyEvent('KeyC', { type: 'keyup', ctrlKey: false })), false);
+  assert.equal(messages.length, count);
+  // A subsequent gesture with no selection is the Linux interrupt, not a copy.
+  const interrupt = keyEvent('KeyC');
+  assert.equal(terminal.key(interrupt), true);
+  assert.equal(interrupt.prevented, false);
+  terminal.selection = 'selected while holding C';
+  assert.equal(terminal.key(keyEvent('KeyC', { repeat: true })), true);
+  assert.equal(terminal.key(keyEvent('KeyC', { type: 'keyup' })), true);
+  assert.equal(messages.length, count);
+});
+
+test('Ctrl+V and Ctrl+Shift+V request one native paste per key gesture', () => {
+  const { terminal, messages } = boot();
+  for (const shiftKey of [false, true]) {
+    const count = messages.length;
+    assert.equal(terminal.key(keyEvent('KeyV', { shiftKey })), false);
+    assert.equal(messages.at(-1).type, 'paste-request');
+    assert.equal(terminal.key(keyEvent('KeyV', { shiftKey, repeat: true })), false);
+    assert.equal(terminal.key(keyEvent('KeyV', { shiftKey, type: 'keypress' })), false);
+    assert.equal(terminal.key(keyEvent('KeyV', { type: 'keyup', ctrlKey: false })), false);
+    assert.equal(messages.length, count + 1);
+  }
+});
+
+test('Ctrl+Shift+C never emits an interrupt and copies only when a selection exists', () => {
+  const { terminal, messages } = boot();
+  const count = messages.length;
+  assert.equal(terminal.key(keyEvent('KeyC', { shiftKey: true })), false);
+  terminal.selection = 'late selection';
+  assert.equal(terminal.key(keyEvent('KeyC', { repeat: true, shiftKey: true })), false);
+  assert.equal(terminal.key(keyEvent('KeyC', { type: 'keyup', shiftKey: false })), false);
+  assert.equal(messages.length, count);
+  assert.equal(terminal.key(keyEvent('KeyC', { shiftKey: true })), false);
+  assert.equal(messages.at(-1).text, 'late selection');
+  terminal.key(keyEvent('KeyC', { type: 'keyup' }));
+});
+
+test('Alt/Meta combinations and other terminal keys are not intercepted', () => {
+  const { terminal, messages } = boot();
+  terminal.selection = 'selection';
+  const count = messages.length;
+  for (const code of ['KeyC', 'KeyV']) {
+    for (const modifiers of [{ altKey: true }, { metaKey: true }, { ctrlKey: false }]) {
+      const event = keyEvent(code, modifiers);
+      assert.equal(terminal.key(event), true);
+      assert.equal(event.prevented, false);
+      assert.equal(terminal.key(keyEvent(code, { ...modifiers, type: 'keyup' })), true);
+    }
+  }
+  for (const code of ['Tab', 'Enter', 'ArrowUp', 'KeyD', 'KeyL', 'KeyZ', 'KeyN', 'Comma']) {
+    const event = keyEvent(code);
+    assert.equal(terminal.key(event), true);
+    assert.equal(event.prevented, false);
+  }
+  assert.equal(messages.length, count);
+});
+
+test('focus loss clears a pending clipboard key without replaying its action', () => {
+  const { terminal, messages, blur } = boot();
+  terminal.selection = 'copy';
+  terminal.key(keyEvent('KeyC'));
+  const count = messages.length;
+  blur();
+  terminal.selection = '';
+  assert.equal(terminal.key(keyEvent('KeyC')), true);
+  assert.equal(terminal.key(keyEvent('KeyC', { type: 'keyup' })), true);
+  assert.equal(messages.length, count);
 });
 
 test('paste uses xterm bracketed-paste handling and host labels cannot inject terminal escapes', () => {
@@ -172,4 +259,53 @@ test('terminal preferences change scrollback and cursor while copy-on-select req
   assert.equal(terminal.options.cursorBlink, true);
   terminal.selectionChanged();
   assert.equal(messages.length, copied);
+});
+
+test('terminal CSS keeps outer padding on body and zero padding on #terminal for FitAddon', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'terminal.css'), 'utf8');
+  assert.match(css, /body\s*\{[^}]*padding:/s);
+  assert.match(css, /#terminal\s*\{[^}]*padding:\s*0\s*;/s);
+});
+
+test('terminal fit guard trims a row when subpixel rounding overflows the host bottom edge', () => {
+  const resizes = [];
+  const handlers = {};
+  let fitCallback;
+  const host = {
+    clientWidth: 800,
+    clientHeight: 400,
+    getBoundingClientRect: () => ({ top: 12, bottom: 412, left: 16, right: 816 }),
+    querySelector: (selector) => selector === '.xterm-screen'
+      ? { getBoundingClientRect: () => ({ top: 12, bottom: 414, left: 16, right: 800 }) }
+      : null,
+    setAttribute() {}
+  };
+  let term;
+  class OverflowTerminal {
+    constructor(options) { term = this; this.options = options; this.cols = 90; this.rows = 22; }
+    loadAddon() {}
+    open() {}
+    onData() {}
+    onBinary() {}
+    onResize() {}
+    onSelectionChange() {}
+    attachCustomKeyEventHandler() {}
+    resize(cols, rows) { this.cols = cols; this.rows = rows; resizes.push({ cols, rows }); }
+    focus() {}
+    reset() {}
+  }
+  const webview = { postMessage() {}, addEventListener(type, cb) { handlers[type] = cb; } };
+  const context = vm.createContext({
+    window: { chrome: { webview }, matchMedia: () => ({ matches: false }), addEventListener() {} },
+    document: { getElementById: () => host, documentElement: { style: { setProperty() {} } }, addEventListener() {} },
+    Terminal: OverflowTerminal,
+    FitAddon: { FitAddon: class { fit() {} } },
+    ResizeObserver: class { constructor(cb) { fitCallback = cb; } observe() {} },
+    requestAnimationFrame: (cb) => { cb(); return 1; }, cancelAnimationFrame() {},
+    TextEncoder, Uint8Array, atob, btoa
+  });
+  vm.runInContext(source, context);
+  assert.deepEqual(resizes[0], { cols: 90, rows: 21 });
+  assert.equal(term.rows, 21);
+  assert.equal(typeof fitCallback, 'function');
 });

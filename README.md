@@ -1,80 +1,64 @@
-# Terminal SSH
+# MicaShell
 
-A Windows 11 SSH workspace built with **WinUI 3 and Mica**: saved hosts on the left, tabbed terminals in the center, an automatically populated SFTP dock below, and a live server inspector on the right. The sidebar and Settings use Windows 11 settings-style navigation and controls. The original app icon takes visual inspiration from the Windows Terminal logo.
+A native Windows 11 encrypted SSH workspace built with **WinUI 3 and MicaAlt**: saved hosts with live connection controls on the left, tabbed terminals in the center, an automatically populated SFTP dock below, and a card-based live server inspector on the right.
 
-**English is the default language.** English and Simplified Chinese are the only supported UI languages. Choose the language in Settings; it takes effect on the next launch without interrupting an open connection.
+**English is the default language.** English and Simplified Chinese are supported in **Settings** (applied on next launch without interrupting active sessions). For version-by-version release notes, see [CHANGELOG.md](CHANGELOG.md).
 
-## Run and build
+## Build and Run
 
-Requirements: Windows 11 x64, Visual Studio 2026 with Windows app development tools, .NET SDK 10.0.403 or a later 10.0 patch, and Microsoft Edge WebView2 Runtime (normally included with Windows 11). Open `TerminalSsh.slnx` in VS, select **TerminalSsh.App** and **x64**.
+Requirements: Windows 11 x64, Visual Studio 2026 (or Build Tools) with Windows app development tools, .NET SDK 10.0.403+, and Microsoft Edge WebView2 Runtime (preinstalled on Windows 11). Open `TerminalSsh.slnx` in Visual Studio and select **TerminalSsh.App** (`x64`).
+
+All `x64` outputs are placed directly under the root `x64\` directory:
 
 ```powershell
-# Local development build
+# Local Debug build -> x64\Debug\MicaShell.exe
 .\build.ps1 -Configuration Debug -Launch
 
-# Self-contained .NET and Windows App SDK distribution
+# Self-contained Release publish -> x64\Release\MicaShell.exe
 .\build.ps1 -Publish
-# Run artifacts\TerminalSsh-win-x64\TerminalSsh.exe
+# Run x64\Release\MicaShell.exe
 ```
 
-Keep the entire published directory together. WebView2 Runtime is a machine prerequisite and is not bundled. Building initially restores pinned NuGet dependencies; the terminal's JavaScript and CSS are already bundled and make no CDN requests at runtime.
+Keep the published `x64\Release\` directory intact when copying or moving it. WebView2 Runtime is a system prerequisite and is not bundled. Terminal JavaScript and CSS assets are bundled locally with zero CDN requests at runtime.
 
-## Included in 0.3.0
+## Key Features
 
-- Saved hosts, groups, search, create / edit / delete, custom ports. Right-click a host in the sidebar to edit or delete that specific connection; Settings stays at the bottom of the sidebar.
-- Tabbed xterm terminals with UTF-8, ANSI, alternate screen, mouse reporting, terminal resizing and native clipboard shortcuts.
-- Password or OpenSSH / PEM private key authentication, including encrypted keys. Passwords and key passphrases remain in the tab's memory; they are never saved to the profile file.
-- SHA-256 server fingerprint verification, trust once or save trust, and rejection of changed host keys. Verification is shared with file and monitoring connections.
-- Configurable SSH keepalive (20 seconds by default), bounded exponential reconnect, explicit state reporting and manual reconnect / disconnect. Authentication and host-key failures are not retried.
-- Optional `tmux new-session -A` for reconnecting to a persistent remote terminal. Enable this per host; tmux must be installed on the Unix/Linux server.
-- SFTP directory browsing, single-file upload / download, mkdir, rename and delete. Replacing a local or remote file requires confirmation; files created during a transfer are protected when overwrite was not authorized. Directory deletion is limited to empty directories.
-- Server information appears automatically after SSH connects: hostname, Linux distribution, kernel/architecture, CPU model/core count, uptime and load average. CPU, memory, root disk and network receive/send rates update every three seconds while the tab is visible, with a recent CPU history graph. CPU and network rates need two samples; unsupported metrics display an unavailable state.
-- Remote files open at the server's home directory automatically. Drag the divider to resize the dock, or use Files / Server in the session toolbar to hide either pane. File controls have contextual enabled states and row-specific Download / Rename / Delete menus; session actions are grouped in the top toolbar.
-- Mica backdrop, native WinUI dialogs and controls, light / dark / system theme, and English / Simplified Chinese UI. The terminal defaults to `Consolas, 'Courier New', monospace` at **14px**; font size can be adjusted in Settings.
-- A Windows 11-style Settings page (bottom-left gear or **Ctrl+,**) with icon/category navigation and grouped settings cards: General, Appearance, Terminal, Connection defaults, Storage & data, and About. Press Escape or Back to return to the workspace without closing sessions.
-- Separate minimize-to-tray and close-to-tray preferences, exit confirmation for active connections, and remembered window size. The tray menu provides Restore, Settings and Exit; a second launch for the same profile restores the original window.
-- Configurable scrollback, cursor blink, copy on selection, and defaults for new connections. Theme and terminal changes apply immediately; English/Chinese changes apply next launch.
+- **Multi-host Management & Fast Switching**: Save hosts, groups, custom ports, and authentication preferences locally. Launch additional servers anytime via each sidebar row's inline **Connect / New terminal / Disconnect / Reconnect / Close** buttons, the sidebar contextual quick-connect card, the tab bar **`+` host picker**, or the **Overview** quick-launch dashboard.
+- **Encrypted Config & Credential Vault (`AES-256-GCM`)**: All sensitive files in `config\` (`connections.json` with hosts, usernames, and SSH key paths; `known-hosts.json`; and optional `credentials.vault` for saved passwords, key passphrases, or imported SSH private keys) are encrypted on disk with authenticated AES-256-GCM. By default the 256-bit vault key is protected by Windows DPAPI (`CurrentUser`); enable a **Master Password** in **Settings → Storage & data** (PBKDF2-HMAC-SHA256, 600,000 iterations + DEK rotation) to prevent even other local apps running under your Windows account from decrypting your config.
+- **Native WinUI 3 + MicaAlt Workspace**: Layered translucent `MicaKind.BaseAlt` window chrome, per-host accent badges, multi-tone semantic status pills and session status bar, distinct Sky (`Files`) vs Violet (`Server`) toggles, color-coded live telemetry bars, collapsible sidebar, Overview/Terminals switcher, and refined dark/light/system themes.
+- **Tabbed xterm.js Terminal**: UTF-8, ANSI, alternate screen, mouse reporting, accurate `FitAddon` viewport sizing without bottom clipping, automatic keyboard focus handoff across tabs, and terminal-native clipboard keys (`Ctrl+C` copies selection or sends interrupt; `Ctrl+V` pastes; `Ctrl+Shift+C/V` always copy/paste). No app-level keyboard shortcuts hijack shell keys.
+- **One-Click Session Lifecycle**: Live status pill plus top-level **Reconnect**, **Disconnect**, and **Close** controls directly on every session toolbar, sidebar row, and tab context menu.
+- **SSH Security & Reliability**: Password or OpenSSH/PEM private key authentication (including encrypted keys), SHA-256 host-key fingerprint verification shared across shell/SFTP/monitor channels, rejection of changed host keys, configurable keepalive (default 20s), bounded automatic reconnect, and optional `tmux new-session -A` persistence.
+- **Integrated SFTP File Dock**: Automatically opens the remote home directory after SSH connects. Supports browsing, single-file upload/download, mkdir, rename, delete (empty directories only), overwrite confirmation, cancellable transfers, and draggable panel resizing.
+- **Live Linux Server Inspector**: Automatically polls every 3 seconds while visible (independent of SFTP) and displays hostname, OS/kernel, CPU usage + history sparkline, memory, swap (distinguishing unconfigured zero swap), root disk, network receive/send rates, uptime, and load average in WinUI 3 metric cards. Pauses cleanly when hidden or viewing Settings/Overview without losing its snapshot or history.
+- **Windows 11 Settings & System Tray**: Categorized Settings (**General**, **Appearance**, **Terminal**, **Connection defaults**, **Storage & data**, **About**), unified **Minimize or close to tray** toggle, optional diagnostic logging, and automatic window size persistence.
 
-The native tab and terminal content stretch to fill the workspace. The regression harness checks the actual native WebView viewport, automatic server/file loading, exact context-menu targets, and return from resizing, Settings and the tray. Debug-only captures of the isolated fixture window support visual review in both languages and themes.
+## Connection Reliability & Scope
 
-## Connection reliability
+- SSH keepalives help prevent idle timeouts on middleboxes, but cannot prevent VPNs, proxies, firewalls, or network switches from resetting connections. Manual reconnect is always one click away.
+- Reconnecting establishes a new SSH session and resets terminal parser modes so stale full-screen/mouse states never leak. Remote process survival across disconnects requires a server-side multiplexer such as `tmux`.
+- Current scope does not include jump hosts, proxy chains, SSH agent forwarding, port forwarding, recursive directory transfer, drag-and-drop transfer, or a built-in remote text editor.
 
-Keepalive can prevent idle sessions from being expired by some middleboxes. It **cannot guarantee that a VPN, proxy, firewall, network change or remote SSH service will stop resetting connections**. SSH.NET keepalive sends an SSH ignore packet; it does not provide a bounded request/reply liveness timeout. A silent network black hole may remain shown as connected until the underlying TCP connection fails. Manual reconnect is available.
+## Local Data Isolation & Automatic Migration
 
-Reconnect creates a new SSH connection and a new shell. Normal interactive process state only survives when managed on the server, such as with tmux. The terminal parser is reset for each new connection, so stale alternate-screen or mouse modes do not leak into the new shell. Typing while disconnected is not queued or replayed.
-
-SFTP and system monitoring use additional authenticated connections and require corresponding server capabilities. Monitoring is independent of both SFTP and the interactive shell, so disabling SFTP does not block server information. It uses read-only Linux commands and is unavailable on hosts without the required Linux interfaces. Hiding the server pane or switching away pauses monitoring; returning starts fresh samples. Authentication/key/configuration errors stop monitoring until SSH reconnects; transient network failures use at most three retries with 3/6/12-second delays. A tab shares its explicit Trust once decision across its channels only for the exact same host/key. This release does not include jump hosts, proxy configuration, SSH agent integration, port forwarding, recursive folder transfer, drag-and-drop transfer, or a remote text editor.
-
-Transfers use temporary files and only replace the destination on success. Cancellation preserves the original destination. A canceled upload can leave a uniquely named `.partial` on an unreachable server; cleanup is attempted on the next workspace connection. If the app exits before reconnecting, remove that temporary file manually after confirming it is no longer in use. Replacing an existing remote file requires the server's POSIX rename extension.
-
-## Local data
-
-Each workspace has separate configuration, browser cache and logs:
+Configuration, WebView2 cache, and optional diagnostic logs are stored separately per profile. Existing **`%LOCALAPPDATA%\TerminalSsh`** profiles (including AES-256-GCM encrypted connections, saved credentials, and Master Password vaults) migrate automatically on first launch of **MicaShell** without modifying the original backup folder.
 
 | Mode | Active workspace root |
 | --- | --- |
-| Release, default | `%LOCALAPPDATA%\TerminalSsh\profiles\default` |
-| Debug, default | `%LOCALAPPDATA%\TerminalSsh\Development\profiles\default` |
+| Release, default | `%LOCALAPPDATA%\MicaShell\profiles\default` |
+| Debug, default | `%LOCALAPPDATA%\MicaShell\Development\profiles\default` |
 | Portable Release | `<exe directory>\Data\profiles\default` |
 | Custom Release | `<data-dir>\profiles\<profile>` |
 
-Inside that root, `config` contains `connections.json`, `known-hosts.json` and unified `preferences.json`; `cache\WebView2` holds browser data; `logs` contains bounded diagnostic logs. Passwords and key passphrases remain in memory and are never stored in these files. This is data separation, not encryption or an OS security boundary.
-
 ```powershell
-# Independent profile, with a separate instance and all its own data
-.\TerminalSsh.exe --profile work
+# Launch an independent workspace profile and instance
+.\x64\Release\MicaShell.exe --profile work
 
-# Explicit data location (must be an absolute path)
-.\TerminalSsh.exe --data-dir D:\TerminalData --profile personal
+# Use an explicit absolute data directory
+.\x64\Release\MicaShell.exe --data-dir D:\MicaShellData --profile personal
 ```
 
-For portable storage, create an empty `portable.flag` beside the executable before launching. An explicit `--data-dir` takes precedence. Debug adds a `Development` directory in every mode, preventing development runs from modifying Release data. Test harnesses use unique directories under ignored test/artifact locations. Settings → Storage & data shows the effective paths and offers open/copy actions.
-
-On first launch of the Release default user profile, valid 0.1 files directly in `%LOCALAPPDATA%\TerminalSsh` are copied into the new `config` directory and language/appearance are combined into `preferences.json`. The original files remain untouched. A nonempty destination prevents migration, and invalid source JSON aborts the entire migration rather than partially copying it. Migration does not run for custom, portable, Debug or test profiles.
-
-Reset application preferences affects only preferences and keeps host profiles, trusted keys and open sessions. Invalid existing preference files are preserved and block saving until repaired; the error and effective configuration path are visible. Neither cache nor logs are included in the profile configuration files. Terminal output is not logged automatically.
-
-A changed server key is never silently accepted. If a server was intentionally rebuilt, verify its new key through an independent trusted channel before updating the corresponding known-host entry.
+Place an empty `portable.flag` beside `MicaShell.exe` for portable storage (`--data-dir` takes precedence). Debug builds always isolate data under `Development` so testing never touches Release profiles.
 
 ## Validation
 
@@ -88,15 +72,18 @@ node --test src\TerminalSsh.App\Terminal\tests\terminal.test.cjs
 .\tools\verify-publish.ps1
 ```
 
-The SSH integration fixture binds only to `127.0.0.1`, generates disposable host and user keys, and uses synthetic credentials. See `tools/ssh-smoke/README.md` for prerequisites and the tested behaviors, and `VALIDATION.md` for the final results and limits. It does not establish long-duration WAN stability or real remote tmux continuity. A Debug-only native WebView harness is in `DebugUiSmoke.cs`; it is absent from Release builds.
+Automated SSH fixtures bind exclusively to `127.0.0.1` using disposable synthetic keys and credentials. See [VALIDATION.md](VALIDATION.md) for detailed validation results and known limits.
 
-## Components
+## Project Structure
 
-- `src/TerminalSsh.App`: native application, UI, local terminal assets.
-- `src/TerminalSsh.Core`: SSH lifecycle, SFTP, monitoring and persistence.
-- `tests/TerminalSsh.Tests`: focused core regressions.
-- `tools/ssh-smoke`: real protocol integration fixture.
+- `src/TerminalSsh.App`: WinUI 3 desktop app (`MicaShell.exe`), M1 stacked-mica icon pipeline, MicaAlt theme resources, and bundled local xterm assets.
+- `src/TerminalSsh.Core`: SSH session lifecycle, AES-256-GCM config/credential vault, SFTP workspace, Linux monitoring, preferences, and storage.
+- `tests/TerminalSsh.Tests`: Core unit and regression tests.
+- `tools/`: Automated SSH/SFTP protocol fixture, single-instance checks, native WinUI smoke runner, and publish verification.
+- `x64/`: Unified `Debug` and `Release` x64 build outputs (git-ignored).
 
-Third-party terminal licenses are included in `src/TerminalSsh.App/Terminal/THIRD-PARTY-NOTICES.md`. SSH.NET and other dependencies retain their own licenses.
+Third-party notices are located in `src/TerminalSsh.App/Terminal/THIRD-PARTY-NOTICES.md`.
 
-中文：这是基于 WinUI 3 + Mica 的 SSH 管理器，默认英文，可在设置中选择简体中文并于下次启动生效。基础工作流参考 FinalShell，支持主机管理、多标签终端、SFTP 文件操作和 Linux 状态监控；保活与重连不能保证解决所有网络 reset，远端会话保留需要 tmux。
+---
+
+**中文简介**：**MicaShell** 是基于 **WinUI 3 + MicaAlt** 构建的原生 Windows 11 加密 SSH 工作空间，默认英文（可在设置中切换简体中文，下次启动生效）。内置 AES-256-GCM 本地配置与凭据加密保险库（支持 Windows DPAPI 与可选主密码）、多主机快捷连接与标签切换、防底部溢出 xterm 终端、一键重连/断开/关闭、SFTP 文件面板和实时 Linux 服务器卡片监控。旧版 `%LOCALAPPDATA%\TerminalSsh` 数据会在首次启动时自动无感迁移。版本变更记录请查阅 [CHANGELOG.md](CHANGELOG.md)。

@@ -94,7 +94,7 @@ public sealed class SshSession : IAsyncDisposable
                     {
                         // Validate restricts the session name to a shell-safe identifier.
                         var notice = CoreText.Get("tmux is not installed. This remote shell cannot survive disconnects.", "未安装 tmux，会话无法跨断线保留。");
-                        var command = $"if command -v tmux >/dev/null 2>&1; then tmux new-session -A -s '{_profile.TmuxSession}'; else printf '\\r\\n[Terminal SSH] {notice}\\r\\n'; fi\r";
+                        var command = $"if command -v tmux >/dev/null 2>&1; then tmux new-session -A -s '{_profile.TmuxSession}'; else printf '\\r\\n[MicaShell] {notice}\\r\\n'; fi\r";
                         await transport.WriteAsync(Encoding.UTF8.GetBytes(command), ct).ConfigureAwait(false);
                     }
                     ct.ThrowIfCancellationRequested();

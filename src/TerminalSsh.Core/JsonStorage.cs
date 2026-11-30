@@ -35,9 +35,11 @@ internal static class JsonStorage
     }
 }
 
-public sealed class ProfileStore(string directory)
+public sealed class ProfileStore(string directory, ConfigVault? vault = null)
 {
+    private const string Purpose = "connections";
     private readonly string _path = Path.Combine(Path.GetFullPath(directory), "connections.json");
+    private readonly ConfigVault _vault = vault ?? ConfigVault.ForDirectory(directory);
 
     public async Task<IReadOnlyList<ConnectionProfile>> LoadAsync()
     {
@@ -45,8 +47,25 @@ public sealed class ProfileStore(string directory)
         await gate.WaitAsync().ConfigureAwait(false);
         try
         {
-            var profiles = await JsonStorage.ReadAsync<List<ConnectionProfile>>(_path).ConfigureAwait(false) ?? [];
+            var (profiles, wasPlaintext) = await _vault.ReadEncryptedJsonAsync<List<ConnectionProfile>>(_path, Purpose).ConfigureAwait(false);
+            profiles ??= [];
             Validate(profiles);
+            // Automatically upgrade legacy plaintext connections.json to AES-256-GCM on disk.
+            if (wasPlaintext && File.Exists(_path))
+                await _vault.WriteEncryptedJsonAsync(_path, profiles, Purpose).ConfigureAwait(false);
+            return profiles;
+        }
+        finally { gate.Release(); }
+    }
+
+    internal async Task<List<ConnectionProfile>?> ReadWithoutUpgradeAsync()
+    {
+        var gate = JsonStorage.Gate(_path);
+        await gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            var (profiles, _) = await _vault.ReadEncryptedJsonAsync<List<ConnectionProfile>>(_path, Purpose).ConfigureAwait(false);
+            if (profiles is not null) Validate(profiles);
             return profiles;
         }
         finally { gate.Release(); }
@@ -62,9 +81,9 @@ public sealed class ProfileStore(string directory)
         {
             // A failed Load must never turn a later Add/Save into silent replacement
             // of the user's damaged configuration. Recovery requires fixing/removing it.
-            var existing = await JsonStorage.ReadAsync<List<ConnectionProfile>>(_path).ConfigureAwait(false);
+            var (existing, _) = await _vault.ReadEncryptedJsonAsync<List<ConnectionProfile>>(_path, Purpose).ConfigureAwait(false);
             if (existing is not null) Validate(existing);
-            await JsonStorage.WriteAsync(_path, snapshot).ConfigureAwait(false);
+            await _vault.WriteEncryptedJsonAsync(_path, snapshot, Purpose).ConfigureAwait(false);
         }
         finally { gate.Release(); }
     }
@@ -79,10 +98,12 @@ public sealed class ProfileStore(string directory)
     }
 }
 
-public sealed class KnownHostsStore(string directory)
+public sealed class KnownHostsStore(string directory, ConfigVault? vault = null)
 {
+    private const string Purpose = "known-hosts";
     private readonly string _path = Path.Combine(Path.GetFullPath(directory), "known-hosts.json");
-    private sealed record Entry(string KeyType, string Fingerprint);
+    private readonly ConfigVault _vault = vault ?? ConfigVault.ForDirectory(directory);
+    internal sealed record Entry(string KeyType, string Fingerprint);
     private static string Key(string host, int port) => $"{host.Trim().ToLowerInvariant()}:{port}";
 
     public async Task<string?> GetFingerprintAsync(string host, int port)
@@ -91,8 +112,39 @@ public sealed class KnownHostsStore(string directory)
         await gate.WaitAsync().ConfigureAwait(false);
         try
         {
-            var entries = await JsonStorage.ReadAsync<Dictionary<string, Entry>>(_path).ConfigureAwait(false);
+            var (entries, wasPlaintext) = await _vault.ReadEncryptedJsonAsync<Dictionary<string, Entry>>(_path, Purpose).ConfigureAwait(false);
+            if (entries is not null)
+            {
+                ValidateEntries(entries);
+                if (wasPlaintext && File.Exists(_path))
+                    await _vault.WriteEncryptedJsonAsync(_path, entries, Purpose).ConfigureAwait(false);
+            }
             return entries?.GetValueOrDefault(Key(host, port))?.Fingerprint;
+        }
+        finally { gate.Release(); }
+    }
+
+    internal async Task<Dictionary<string, Entry>?> ReadWithoutUpgradeAsync()
+    {
+        var gate = JsonStorage.Gate(_path);
+        await gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            var (entries, _) = await _vault.ReadEncryptedJsonAsync<Dictionary<string, Entry>>(_path, Purpose).ConfigureAwait(false);
+            if (entries is not null) ValidateEntries(entries);
+            return entries;
+        }
+        finally { gate.Release(); }
+    }
+
+    internal async Task SaveEntriesAsync(Dictionary<string, Entry> entries)
+    {
+        ValidateEntries(entries);
+        var gate = JsonStorage.Gate(_path);
+        await gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            await _vault.WriteEncryptedJsonAsync(_path, entries, Purpose).ConfigureAwait(false);
         }
         finally { gate.Release(); }
     }
@@ -106,14 +158,25 @@ public sealed class KnownHostsStore(string directory)
         await gate.WaitAsync().ConfigureAwait(false);
         try
         {
-            var entries = await JsonStorage.ReadAsync<Dictionary<string, Entry>>(_path).ConfigureAwait(false) ?? [];
+            var (entries, _) = await _vault.ReadEncryptedJsonAsync<Dictionary<string, Entry>>(_path, Purpose).ConfigureAwait(false);
+            entries ??= [];
             var key = Key(host, port);
             if (entries.TryGetValue(key, out var previous) && previous.Fingerprint != fingerprint)
                 throw new HostKeyRejectedException(CoreText.Get("The host key differs from the saved fingerprint. Verify the server key before updating known-hosts.json.", "主机密钥与已保存的指纹不一致。请在核实服务器密钥后更新 known-hosts.json。"));
             entries[key] = new(keyType, fingerprint);
-            await JsonStorage.WriteAsync(_path, entries).ConfigureAwait(false);
+            await _vault.WriteEncryptedJsonAsync(_path, entries, Purpose).ConfigureAwait(false);
         }
         finally { gate.Release(); }
+    }
+
+    private static void ValidateEntries(Dictionary<string, Entry> entries)
+    {
+        foreach (var (hostKey, entry) in entries)
+        {
+            if (string.IsNullOrWhiteSpace(hostKey) || entry is null ||
+                string.IsNullOrWhiteSpace(entry.KeyType) || string.IsNullOrWhiteSpace(entry.Fingerprint))
+                throw new InvalidDataException(CoreText.Get("The known-hosts file contains an invalid entry. The original file was preserved.", "已知主机文件包含无效项。原文件已保留。"));
+        }
     }
 }
 

@@ -68,6 +68,46 @@ public sealed class RemoteSystemInfoTests
     }
 
     [Theory]
+    [InlineData("2097152", "1572864", 2147483648L, 536870912L)]
+    [InlineData("2097152", "2097152", 2147483648L, 0L)]
+    [InlineData("2097152", "0", 2147483648L, 2147483648L)]
+    [InlineData("0", "0", 0L, 0L)]
+    public void SwapCountersReportCapacityAndUsageIncludingNoConfiguredSwap(string total, string free,
+        long expectedTotal, long expectedUsed)
+    {
+        var info = new RemoteSystemInfoParser().Parse(Sample("10", "1000 2000") +
+            $"\nswaptotal={total}\nswapfree={free}\n");
+        Assert.True(info.IsSupported);
+        Assert.Equal(expectedTotal, info.SwapTotalBytes);
+        Assert.Equal(expectedUsed, info.SwapUsedBytes);
+        Assert.Equal(1073741824, info.MemoryTotalBytes);
+        Assert.Equal(536870912, info.MemoryUsedBytes);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("swaptotal=1024")]
+    [InlineData("swapfree=512")]
+    [InlineData("swaptotal=1024\nswapfree=2048")]
+    [InlineData("swaptotal=0\nswapfree=1")]
+    [InlineData("swaptotal=-1\nswapfree=0")]
+    [InlineData("swaptotal=1024\nswapfree=-1")]
+    [InlineData("swaptotal=NaN\nswapfree=0")]
+    [InlineData("swaptotal=1024\nswapfree=invalid")]
+    [InlineData("swaptotal=9007199254740992\nswapfree=0")]
+    [InlineData("swaptotal=1024\nswapfree=9007199254740992")]
+    [InlineData("swaptotal=999999999999999999999999999\nswapfree=0")]
+    public void MissingOrInvalidSwapIsUnavailableWithoutHidingOtherMetrics(string swap)
+    {
+        var info = new RemoteSystemInfoParser().Parse(Sample("10", "1000 2000") + "\n" + swap);
+        Assert.True(info.IsSupported);
+        Assert.Null(info.SwapTotalBytes);
+        Assert.Null(info.SwapUsedBytes);
+        Assert.Equal(1073741824, info.MemoryTotalBytes);
+        Assert.Equal(2147483648, info.DiskTotalBytes);
+    }
+
+    [Theory]
     [InlineData("NaN")]
     [InlineData("Infinity")]
     [InlineData("-1")]

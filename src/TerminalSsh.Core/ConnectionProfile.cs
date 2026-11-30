@@ -6,7 +6,7 @@ public enum AuthenticationKind { Password, PrivateKey }
 public enum SessionState { Disconnected, Connecting, Connected, Reconnecting, Faulted }
 public enum HostKeyDecision { Reject, TrustOnce, TrustAndSave }
 
-public sealed record Credentials(string Password, string KeyPassphrase)
+public sealed record Credentials(string Password, string KeyPassphrase, string PrivateKeyContent = "")
 {
     public override string ToString() => "Credentials { [redacted] }";
 }
@@ -24,6 +24,8 @@ public sealed class ConnectionProfile
     public string Group { get; set; } = CoreText.Get("General", "默认分组");
     public AuthenticationKind Authentication { get; set; }
     public string PrivateKeyPath { get; set; } = "";
+    public bool HasVaultPrivateKey { get; set; }
+    public bool HasSavedCredential { get; set; }
     public int KeepAliveSeconds { get; set; } = 20;
     public bool AutoReconnect { get; set; } = true;
     public int ReconnectAttempts { get; set; } = 5;
@@ -39,8 +41,8 @@ public sealed class ConnectionProfile
         if (Port is < 1 or > 65535) return CoreText.Get("The port must be between 1 and 65535.", "端口必须在 1–65535 之间。");
         if (string.IsNullOrWhiteSpace(Username) || Username.Any(char.IsControl)) return CoreText.Get("Enter a valid username.", "请填写有效的用户名。");
         if (!Enum.IsDefined(Authentication)) return CoreText.Get("This authentication method is not supported.", "不支持此身份验证方式。");
-        if (Authentication == AuthenticationKind.PrivateKey && string.IsNullOrWhiteSpace(PrivateKeyPath))
-            return CoreText.Get("Choose a private key file.", "请选择私钥文件。");
+        if (Authentication == AuthenticationKind.PrivateKey && !HasVaultPrivateKey && string.IsNullOrWhiteSpace(PrivateKeyPath))
+            return CoreText.Get("Choose a private key file or import one into the encrypted vault.", "请选择私钥文件或导入私钥到加密保险库。");
         if (KeepAliveSeconds is < 5 or > 300) return CoreText.Get("The keepalive interval must be between 5 and 300 seconds.", "保活间隔必须在 5–300 秒之间。");
         if (ReconnectAttempts is < 0 or > 20) return CoreText.Get("The retry limit must be between 0 and 20.", "重试次数必须在 0–20 之间。");
         if (UseTmux && !Regex.IsMatch(TmuxSession ?? "", "^[A-Za-z0-9_-]{1,64}$", RegexOptions.CultureInvariant))

@@ -17,9 +17,9 @@ public sealed class AppStorageTests : IDisposable
         var release = AppStorage.Resolve(Executable, LocalAppData, [], false);
         var debug = AppStorage.Resolve(Executable, LocalAppData, [], true);
         var other = AppStorage.Resolve(Executable, LocalAppData, ["--profile", "Lab-01"], false);
-        Assert.Equal(Path.Combine(LocalAppData, "TerminalSsh", "profiles", "default"), release.RootDirectory);
-        Assert.Equal(Path.Combine(LocalAppData, "TerminalSsh", "Development", "profiles", "default"), debug.RootDirectory);
-        Assert.Equal(Path.Combine(LocalAppData, "TerminalSsh", "profiles", "lab-01"), other.RootDirectory);
+        Assert.Equal(Path.Combine(LocalAppData, "MicaShell", "profiles", "default"), release.RootDirectory);
+        Assert.Equal(Path.Combine(LocalAppData, "MicaShell", "Development", "profiles", "default"), debug.RootDirectory);
+        Assert.Equal(Path.Combine(LocalAppData, "MicaShell", "profiles", "lab-01"), other.RootDirectory);
         Assert.Equal("user", release.Mode);
         Assert.False(release.IsDevelopment);
         Assert.True(debug.IsDevelopment);
@@ -165,6 +165,66 @@ public sealed class AppStorageTests : IDisposable
         }
         Assert.Equal("test", test.Mode);
         Assert.Equal(Path.Combine(_directory, "test"), test.RootDirectory);
+    }
+
+    [Fact]
+    public async Task ModernTerminalSshDpapiProfileMigratesEncryptedDataIntoMicaShell()
+    {
+        var oldConfig = Path.Combine(Legacy, "profiles", "work", "config");
+        var profile = new ConnectionProfile { Name = "prod-sg", Host = "sg.example.com", Username = "ubuntu" };
+        using (var oldVault = new ConfigVault(oldConfig))
+        {
+            await new ProfileStore(oldConfig, oldVault).SaveAsync([profile]);
+            await new KnownHostsStore(oldConfig, oldVault).TrustAsync("sg.example.com", 22, "ssh-ed25519", "SHA256:modern");
+            await new CredentialStore(oldConfig, oldVault).SaveAsync(profile.Id, new SavedCredential("pw-123", "kp-456", "-----BEGIN OPENSSH PRIVATE KEY-----\ntest\n-----END OPENSSH PRIVATE KEY-----"));
+            await new PreferencesStore(oldConfig).SaveAsync(new() { Language = "zh-CN", FontSize = 16 });
+        }
+
+        var storage = AppStorage.Resolve(Executable, LocalAppData, ["--profile", "work"], false);
+        await storage.MigrateLegacyAsync(Legacy);
+
+        using var migratedVault = new ConfigVault(storage.ConfigDirectory);
+        var migratedProfiles = await new ProfileStore(storage.ConfigDirectory, migratedVault).LoadAsync();
+        Assert.Single(migratedProfiles);
+        Assert.Equal("prod-sg", migratedProfiles[0].Name);
+        Assert.Equal("SHA256:modern", await new KnownHostsStore(storage.ConfigDirectory, migratedVault).GetFingerprintAsync("sg.example.com", 22));
+        var cred = await new CredentialStore(storage.ConfigDirectory, migratedVault).GetAsync(profile.Id);
+        Assert.NotNull(cred);
+        Assert.Equal("pw-123", cred!.Password);
+        Assert.Equal("kp-456", cred.KeyPassphrase);
+        Assert.Contains("BEGIN OPENSSH PRIVATE KEY", cred.PrivateKeyContent);
+        var prefs = await new PreferencesStore(storage.ConfigDirectory).LoadAsync();
+        Assert.Equal("zh-CN", prefs.Language);
+        Assert.Equal(16, prefs.FontSize);
+        Assert.True(File.Exists(Path.Combine(oldConfig, "connections.json")));
+    }
+
+    [Fact]
+    public async Task ModernTerminalSshMasterPasswordProfileMigratesWithoutRequiringUnlock()
+    {
+        var oldConfig = Path.Combine(Legacy, "profiles", "default", "config");
+        var profile = new ConnectionProfile { Name = "vault-host", Host = "vault.example.com", Username = "root" };
+        using (var oldVault = new ConfigVault(oldConfig))
+        {
+            await oldVault.SetMasterPasswordAsync("micashell-master-99");
+            await new ProfileStore(oldConfig, oldVault).SaveAsync([profile]);
+            await new CredentialStore(oldConfig, oldVault).SaveAsync(profile.Id, new SavedCredential("top-secret", "", ""));
+            await new PreferencesStore(oldConfig).SaveAsync(new() { Theme = "light" });
+        }
+
+        var storage = AppStorage.Resolve(Executable, LocalAppData, [], false);
+        await storage.MigrateLegacyAsync(Legacy);
+
+        using var newVault = new ConfigVault(storage.ConfigDirectory);
+        Assert.True(newVault.RequiresPassphrase);
+        Assert.False(newVault.IsUnlocked);
+        Assert.True(await newVault.TryUnlockAsync("micashell-master-99"));
+        var migrated = await new ProfileStore(storage.ConfigDirectory, newVault).LoadAsync();
+        Assert.Single(migrated);
+        Assert.Equal("vault-host", migrated[0].Name);
+        var cred = await new CredentialStore(storage.ConfigDirectory, newVault).GetAsync(profile.Id);
+        Assert.Equal("top-secret", cred?.Password);
+        Assert.Equal("light", (await new PreferencesStore(storage.ConfigDirectory).LoadAsync()).Theme);
     }
 
     private async Task WriteLegacyAsync()

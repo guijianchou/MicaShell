@@ -45,8 +45,8 @@ internal sealed class SingleInstanceService : IAsyncDisposable, IDisposable
             ?? throw new InvalidOperationException("The current Windows user identity could not be determined.");
         var userKey = Hash(user)[..16];
         var instanceKey = Hash(user + "\n" + canonicalRoot);
-        var lockPath = Path.Combine(canonicalRoot, $".terminal-instance-{userKey}.lock");
-        var pipeName = "TerminalSsh." + instanceKey;
+        var lockPath = Path.Combine(canonicalRoot, $".micashell-instance-{userKey}.lock");
+        var pipeName = "MicaShell." + instanceKey;
 
         FileStream? instanceLock = null;
         try
@@ -128,7 +128,7 @@ internal sealed class SingleInstanceService : IAsyncDisposable, IDisposable
                 await pipe.FlushAsync(timeout.Token).ConfigureAwait(false);
                 var reply = await ReadMessageAsync(pipe, timeout.Token).ConfigureAwait(false);
                 if (reply == "OK") return;
-                throw new InvalidOperationException("The running Terminal SSH instance could not restore its window.");
+                throw new InvalidOperationException("The running MicaShell instance could not restore its window.");
             }
             catch (Exception ex) when (ex is IOException or OperationCanceledException or TimeoutException)
             {
@@ -140,7 +140,7 @@ internal sealed class SingleInstanceService : IAsyncDisposable, IDisposable
         }
         ct.ThrowIfCancellationRequested();
         throw new IOException(
-            "Another Terminal SSH instance is using this configuration, but it did not respond within five seconds. " +
+            "Another MicaShell instance is using this configuration, but it did not respond within five seconds. " +
             "The second instance was not started. Restore or close the existing process and try again.", lastError);
     }
 

@@ -75,6 +75,8 @@ async def shell(process):
                 f"cpu={100*n} 0 {50*n} {850*n} 0 0 0 0\n"
                 "memtotal=1048576\n"
                 "memavailable=524288\n"
+                "swaptotal=2097152\n"
+                "swapfree=1572864\n"
                 "disk=2097152 1048576\n"
                 f"network={100000+n*4096} {50000+n*2048}\n"
             )

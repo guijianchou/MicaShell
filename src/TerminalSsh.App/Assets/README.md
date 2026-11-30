@@ -1,5 +1,5 @@
-# App mark
+# MicaShell Brand Assets
 
-`logo.svg` is the editable source for the Terminal SSH mark. Its three tabs and command prompt reference the visual vocabulary of the Windows Terminal logo supplied for this project; the geometry, proportions and teal cursor are newly drawn. This application is independent of Microsoft Windows Terminal.
-
-`logo.png` is the 256 × 256 raster version. `icon.ico` contains 16, 24, 32, 48, 64, 128 and 256 pixel variants for the app executable and title bar. Run `Generate-Icons.ps1` from PowerShell on Windows to regenerate the raster assets.
+- `logo.svg` is the editable vector source for the **MicaShell** M1 mark: three staggered translucent frosted mica glass sheets (royal indigo-violet, luminous sky-cyan, and smoked obsidian-navy) paired with a pure-white `>` terminal chevron and glowing emerald-mint `_` cursor.
+- Run `pwsh -ExecutionPolicy Bypass -File .\Generate-Icons.ps1` after editing `logo.svg` to regenerate transparent `logo.png` (256 px) and multi-resolution `icon.ico` (16, 24, 32, 48, 64, 128, 256 px).
+- MicaShell is an independent native Windows 11 SSH workspace and is not affiliated with Microsoft Windows Terminal or FinalShell.

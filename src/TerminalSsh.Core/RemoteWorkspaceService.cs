@@ -17,6 +17,8 @@ public sealed record RemoteSystemInfo(string Hostname, string Uptime, double? Cp
     public string LoadAverage { get; init; } = "";
     public double? NetworkReceiveBytesPerSecond { get; init; }
     public double? NetworkSendBytesPerSecond { get; init; }
+    public long? SwapUsedBytes { get; init; }
+    public long? SwapTotalBytes { get; init; }
 }
 
 /// <summary>
@@ -240,7 +242,7 @@ if [ -r /proc/stat ] && [ -r /proc/meminfo ] && [ -r /proc/uptime ]; then
   if [ -r /proc/loadavg ]; then awk '{print "load=" $1 " " $2 " " $3}' /proc/loadavg; fi
   awk '{print "uptime=" $1}' /proc/uptime
   awk '/^cpu / {sub(/^cpu +/, ""); print "cpu=" $0; exit}' /proc/stat
-  awk '/^MemTotal:/ {print "memtotal=" $2} /^MemAvailable:/ {print "memavailable=" $2}' /proc/meminfo
+  awk '/^MemTotal:/ {print "memtotal=" $2} /^MemAvailable:/ {print "memavailable=" $2} /^SwapTotal:/ {print "swaptotal=" $2} /^SwapFree:/ {print "swapfree=" $2}' /proc/meminfo
   df -Pk / 2>/dev/null | awk 'NR==2 {print "disk=" $2 " " $3}'
   if [ -r /proc/net/dev ]; then
     awk 'NR>2 {split($0,a,":"); iface=a[1]; gsub(/^[ \t]+|[ \t]+$/,"",iface); if(iface!="lo") {v=a[2]; gsub(/^[ \t]+|[ \t]+$/,"",v); split(v,n,/[ \t]+/); rx+=n[1]; tx+=n[9]}} END {printf "network=%.0f %.0f\n",rx,tx}' /proc/net/dev
@@ -387,6 +389,12 @@ internal sealed class RemoteSystemInfoParser
         _previousNetwork = network is { Length: 2 } && seconds is not null ? (network[0], network[1]) : null;
         var memoryAvailable = Kilobytes(values.GetValueOrDefault("memavailable"));
         long? memoryUsed = memoryAvailable is null || memoryAvailable > memoryTotal ? null : memoryTotal - memoryAvailable;
+        var swapTotal = Kilobytes(values.GetValueOrDefault("swaptotal"));
+        var swapFree = Kilobytes(values.GetValueOrDefault("swapfree"));
+        // A zero total with zero free is valid: Linux has no configured swap.
+        // Incomplete or inconsistent counters must not masquerade as that state.
+        if (swapTotal is null || swapFree is null || swapFree > swapTotal) swapTotal = swapFree = null;
+        long? swapUsed = swapTotal - swapFree;
         var disk = (values.GetValueOrDefault("disk") ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         var diskTotal = disk.Length == 2 ? Kilobytes(disk[0]) : null;
         var diskUsed = disk.Length == 2 ? Kilobytes(disk[1]) : null;
@@ -414,7 +422,9 @@ internal sealed class RemoteSystemInfoParser
             CpuCores = cores,
             LoadAverage = load,
             NetworkReceiveBytesPerSecond = receiveRate,
-            NetworkSendBytesPerSecond = sendRate
+            NetworkSendBytesPerSecond = sendRate,
+            SwapUsedBytes = swapUsed,
+            SwapTotalBytes = swapTotal
         };
     }
 

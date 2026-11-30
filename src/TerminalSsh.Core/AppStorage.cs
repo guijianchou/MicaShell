@@ -66,7 +66,7 @@ public sealed record AppStorage
         {
             "custom" => Path.GetFullPath(customDirectory!),
             "portable" => Path.Combine(Path.GetFullPath(executableDirectory), "Data"),
-            _ => Path.Combine(Path.GetFullPath(localAppData), "TerminalSsh")
+            _ => Path.Combine(Path.GetFullPath(localAppData), "MicaShell")
         };
         // Debug and release remain isolated in every storage mode, including a
         // deliberately shared custom/portable base directory.
@@ -81,13 +81,15 @@ public sealed record AppStorage
     }
 
     /// <summary>
-    /// Copies the original first-version configuration only into a new release/user/default
-    /// profile. Validation and staging complete before a single directory move activates it.
-    /// Existing destinations and every legacy source file are left untouched.
+    /// Migrates configuration from a previous TerminalSsh installation into a new MicaShell
+    /// user profile without modifying any legacy source files.
+    /// Supports both modern per-profile encrypted layouts (<c>profiles/&lt;name&gt;/config</c>
+    /// or <c>Development/profiles/&lt;name&gt;/config</c>) and original v1 flat files (release default profile only).
+    /// Validation and staging complete before a single directory move activates the destination.
     /// </summary>
     public async Task MigrateLegacyAsync(string legacyDirectory)
     {
-        if (Mode != "user" || IsDevelopment || ProfileName != "default") return;
+        if (Mode != "user") return;
         RequireAbsolute(legacyDirectory, nameof(legacyDirectory));
         var source = Path.GetFullPath(legacyDirectory);
         if (!Directory.Exists(source)) return;
@@ -96,6 +98,17 @@ public sealed record AppStorage
         try
         {
             if (Directory.Exists(ConfigDirectory) && Directory.EnumerateFileSystemEntries(ConfigDirectory).Any()) return;
+
+            // Priority 1: Migrate a matching modern TerminalSsh profile config directory
+            // (preserving encrypted vault keys, credentials, connections, known hosts, and preferences).
+            var legacyProfileConfig = IsDevelopment
+                ? Path.Combine(source, "Development", "profiles", ProfileName, "config")
+                : Path.Combine(source, "profiles", ProfileName, "config");
+            if (await TryMigrateModernProfileConfigAsync(legacyProfileConfig).ConfigureAwait(false))
+                return;
+
+            // Priority 2: Migrate original v1 flat files only into a new release/user/default profile.
+            if (IsDevelopment || ProfileName != "default") return;
             var candidates = new[] { "connections.json", "known-hosts.json", "appearance.json", "language.json" };
             var payloads = new Dictionary<string, byte[]>(StringComparer.Ordinal);
             foreach (var name in candidates)
@@ -105,23 +118,28 @@ public sealed record AppStorage
             }
             if (payloads.Count == 0) return;
 
-            var preferences = ValidateLegacy(payloads);
+            var preferences = await ValidateLegacyAsync(source, payloads).ConfigureAwait(false);
             Directory.CreateDirectory(RootDirectory);
             var stage = Path.Combine(RootDirectory, ".migration-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(stage);
             try
             {
-                foreach (var (name, bytes) in payloads)
-                    await File.WriteAllBytesAsync(Path.Combine(stage, name), bytes).ConfigureAwait(false);
-                await new PreferencesStore(stage).SaveAsync(preferences).ConfigureAwait(false);
-                // If another instance initialized the destination meanwhile, it wins.
-                if (Directory.Exists(ConfigDirectory))
+                // Stage profiles and known hosts through encrypted stores under a fresh vault key.
+                using var stageVault = new ConfigVault(stage);
+                if (payloads.ContainsKey("connections.json"))
                 {
-                    if (Directory.EnumerateFileSystemEntries(ConfigDirectory).Any()) return;
-                    Directory.Delete(ConfigDirectory, recursive: false);
+                    var migratedProfiles = await new ProfileStore(source).ReadWithoutUpgradeAsync().ConfigureAwait(false);
+                    if (migratedProfiles is not null)
+                        await new ProfileStore(stage, stageVault).SaveAsync(migratedProfiles).ConfigureAwait(false);
                 }
-                try { Directory.Move(stage, ConfigDirectory); }
-                catch (IOException) when (Directory.Exists(ConfigDirectory)) { /* Never replace another instance's data. */ }
+                if (payloads.ContainsKey("known-hosts.json"))
+                {
+                    var migratedHosts = await new KnownHostsStore(source).ReadWithoutUpgradeAsync().ConfigureAwait(false);
+                    if (migratedHosts is not null)
+                        await new KnownHostsStore(stage, stageVault).SaveEntriesAsync(migratedHosts).ConfigureAwait(false);
+                }
+                await new PreferencesStore(stage).SaveAsync(preferences).ConfigureAwait(false);
+                CommitStagedConfig(stage);
             }
             finally
             {
@@ -132,7 +150,73 @@ public sealed record AppStorage
         finally { gate.Release(); }
     }
 
-    private static AppPreferences ValidateLegacy(IReadOnlyDictionary<string, byte[]> payloads)
+    private async Task<bool> TryMigrateModernProfileConfigAsync(string legacyConfigDirectory)
+    {
+        if (!Directory.Exists(legacyConfigDirectory)) return false;
+        var fileNames = new[] { "vault-key.json", "connections.json", "known-hosts.json", "credentials.vault", "preferences.json" };
+        var payloads = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        foreach (var name in fileNames)
+        {
+            var path = Path.Combine(legacyConfigDirectory, name);
+            if (File.Exists(path)) payloads[name] = await File.ReadAllBytesAsync(path).ConfigureAwait(false);
+        }
+        if (payloads.Count == 0) return false;
+
+        // Validate every JSON artifact before staging so corrupted legacy files are never partially copied.
+        // Encrypted files (including master-password-locked vaults) stay ciphertext-intact without requiring unlock.
+        foreach (var (name, bytes) in payloads)
+        {
+            using var document = JsonDocument.Parse(bytes);
+            if (name == "preferences.json")
+            {
+                var prefs = JsonSerializer.Deserialize<AppPreferences>(bytes, JsonStorage.Options) ?? throw InvalidLegacy(name);
+                if (prefs.Validate() is { } error) throw new InvalidDataException(error);
+            }
+            else if (name is "vault-key.json" or "credentials.vault")
+            {
+                if (document.RootElement.ValueKind != JsonValueKind.Object) throw InvalidLegacy(name);
+            }
+            else if (document.RootElement.ValueKind is not (JsonValueKind.Object or JsonValueKind.Array))
+            {
+                throw InvalidLegacy(name);
+            }
+        }
+
+        Directory.CreateDirectory(RootDirectory);
+        var stage = Path.Combine(RootDirectory, ".migration-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(stage);
+        try
+        {
+            foreach (var (name, bytes) in payloads)
+            {
+                var target = Path.Combine(stage, name);
+                await using var stream = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                await stream.WriteAsync(bytes).ConfigureAwait(false);
+                await stream.FlushAsync().ConfigureAwait(false);
+                stream.Flush(flushToDisk: true);
+            }
+            CommitStagedConfig(stage);
+            return true;
+        }
+        finally
+        {
+            if (Directory.Exists(stage)) Directory.Delete(stage, recursive: true);
+        }
+    }
+
+    private void CommitStagedConfig(string stage)
+    {
+        // If another instance initialized the destination meanwhile, it wins.
+        if (Directory.Exists(ConfigDirectory))
+        {
+            if (Directory.EnumerateFileSystemEntries(ConfigDirectory).Any()) return;
+            Directory.Delete(ConfigDirectory, recursive: false);
+        }
+        try { Directory.Move(stage, ConfigDirectory); }
+        catch (IOException) when (Directory.Exists(ConfigDirectory)) { /* Never replace another instance's data. */ }
+    }
+
+    private static async Task<AppPreferences> ValidateLegacyAsync(string source, IReadOnlyDictionary<string, byte[]> payloads)
     {
         var preferences = new AppPreferences();
         foreach (var (name, bytes) in payloads)
@@ -142,21 +226,34 @@ public sealed record AppStorage
             switch (name)
             {
                 case "connections.json":
-                    if (root.ValueKind != JsonValueKind.Array) throw InvalidLegacy(name);
-                    var connections = JsonSerializer.Deserialize<List<ConnectionProfile>>(bytes) ?? throw InvalidLegacy(name);
-                    if (connections.Any(p => p is null || p.Validate() is not null) ||
-                        connections.Select(p => p.Id).Distinct(StringComparer.Ordinal).Count() != connections.Count)
-                        throw InvalidLegacy(name);
+                    if (root.ValueKind == JsonValueKind.Array)
+                    {
+                        var connections = JsonSerializer.Deserialize<List<ConnectionProfile>>(bytes) ?? throw InvalidLegacy(name);
+                        if (connections.Any(p => p is null || p.Validate() is not null) ||
+                            connections.Select(p => p.Id).Distinct(StringComparer.Ordinal).Count() != connections.Count)
+                            throw InvalidLegacy(name);
+                    }
+                    else
+                    {
+                        _ = await new ProfileStore(source).ReadWithoutUpgradeAsync().ConfigureAwait(false) ?? throw InvalidLegacy(name);
+                    }
                     break;
                 case "known-hosts.json":
-                    if (root.ValueKind != JsonValueKind.Object) throw InvalidLegacy(name);
-                    foreach (var entry in root.EnumerateObject())
+                    if (root.ValueKind == JsonValueKind.Object &&
+                        (!root.TryGetProperty("format", out var format) || format.GetString() != "terminal-ssh-encrypted"))
                     {
-                        if (string.IsNullOrWhiteSpace(entry.Name) || entry.Value.ValueKind != JsonValueKind.Object ||
-                            !entry.Value.TryGetProperty("KeyType", out var keyType) || keyType.ValueKind != JsonValueKind.String ||
-                            string.IsNullOrWhiteSpace(keyType.GetString()) ||
-                            !entry.Value.TryGetProperty("Fingerprint", out var fingerprint) || fingerprint.ValueKind != JsonValueKind.String ||
-                            string.IsNullOrWhiteSpace(fingerprint.GetString())) throw InvalidLegacy(name);
+                        foreach (var entry in root.EnumerateObject())
+                        {
+                            if (string.IsNullOrWhiteSpace(entry.Name) || entry.Value.ValueKind != JsonValueKind.Object ||
+                                !entry.Value.TryGetProperty("KeyType", out var keyType) || keyType.ValueKind != JsonValueKind.String ||
+                                string.IsNullOrWhiteSpace(keyType.GetString()) ||
+                                !entry.Value.TryGetProperty("Fingerprint", out var fingerprint) || fingerprint.ValueKind != JsonValueKind.String ||
+                                string.IsNullOrWhiteSpace(fingerprint.GetString())) throw InvalidLegacy(name);
+                        }
+                    }
+                    else
+                    {
+                        _ = await new KnownHostsStore(source).ReadWithoutUpgradeAsync().ConfigureAwait(false) ?? throw InvalidLegacy(name);
                     }
                     break;
                 case "appearance.json":

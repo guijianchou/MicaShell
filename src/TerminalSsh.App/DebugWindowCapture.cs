@@ -32,13 +32,15 @@ internal static class DebugWindowCapture
         var temporary = target + ".tmp";
         try
         {
+            // Allow theme/Mica and navigation transitions to settle before capturing.
+            await Task.Delay(650);
             var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
             if (hwnd == 0 || GetWindowThreadProcessId(hwnd, out var processId) == 0 || processId != (uint)Environment.ProcessId)
                 throw new InvalidOperationException("The supplied HWND does not belong to this fixture process.");
             if (!IsWindowVisible(hwnd) || IsIconic(hwnd))
                 throw new InvalidOperationException("The fixture window must be visible and restored before capture.");
 
-            // Native drawing runs on the caller's UI thread before the first asynchronous wait.
+            // Native drawing runs on the caller's UI thread after composition settles.
             var capture = CapturePixels(hwnd);
             using var stream = new InMemoryRandomAccessStream();
             var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, stream);

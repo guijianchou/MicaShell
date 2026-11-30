@@ -22,7 +22,7 @@ try {
         Start-Sleep -Milliseconds 100
     }
     $appInfo = [Diagnostics.ProcessStartInfo]::new()
-    $appInfo.FileName = Join-Path $root 'src\TerminalSsh.App\bin\x64\Debug\net10.0-windows10.0.26100.0\win-x64\TerminalSsh.exe'
+    $appInfo.FileName = Join-Path $root 'x64\Debug\MicaShell.exe'
     $appInfo.UseShellExecute = $false
     $appInfo.ArgumentList.Add('--ui-smoke')
     $appInfo.Environment['TERMINAL_SSH_SMOKE_DIR'] = $run

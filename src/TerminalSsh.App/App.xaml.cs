@@ -64,7 +64,7 @@ public partial class App : Application
             _instance?.Dispose();
             _instance = null;
             // Invalid storage arguments/permissions must not open a second writable profile.
-            var error = new Window { Title = "Terminal SSH — Startup error" };
+            var error = new Window { Title = "MicaShell — Startup error" };
             error.Content = new Microsoft.UI.Xaml.Controls.TextBlock { Text = ex.Message, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(24), IsTextSelectionEnabled = true };
             error.AppWindow.Resize(new Windows.Graphics.SizeInt32(650, 250));
             error.Activate();
@@ -78,7 +78,7 @@ public partial class App : Application
     {
         try
         {
-            if (Storage is null) return;
+            if (Storage is null || !Preferences.EnableDiagnosticLogging) return;
             Directory.CreateDirectory(Storage.LogsDirectory);
             var file = Path.Combine(Storage.LogsDirectory, "app.log");
             if (File.Exists(file) && new FileInfo(file).Length > 2 * 1024 * 1024)

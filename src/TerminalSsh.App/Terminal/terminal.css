@@ -1,6 +1,7 @@
 :root {
   color-scheme: dark;
-  --terminal-background: #111418;
+  --terminal-background: #11161d;
+  --scrollbar-thumb: rgba(160, 178, 198, 0.28);
 }
 
 * { box-sizing: border-box; }
@@ -15,14 +16,41 @@ html, body {
   font-size: 14px;
 }
 
-#terminal {
-  height: 100%;
-  width: 100%;
-  padding: 16px 10px 12px 18px;
+/* Keep outer spacing on body so #terminal has zero padding; xterm FitAddon
+   reads #terminal's border-box dimensions and only subtracts .xterm padding. */
+body {
+  display: flex;
+  flex-direction: column;
+  padding: 12px 10px 12px 16px;
 }
 
-.xterm { height: 100%; }
-.xterm .xterm-viewport { scrollbar-width: thin; }
+#terminal {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  position: relative;
+  overflow: hidden;
+  background: var(--terminal-background);
+}
+
+.xterm {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  background: var(--terminal-background);
+}
+
+.xterm .xterm-viewport {
+  background-color: var(--terminal-background) !important;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
 .xterm .xterm-screen { outline: none; }
 
 @media (prefers-reduced-motion: reduce) {

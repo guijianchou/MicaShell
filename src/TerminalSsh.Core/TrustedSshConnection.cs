@@ -28,9 +28,24 @@ internal sealed class TrustedSshConnection<TClient> : IDisposable where TClient 
         {
             if (profile.Authentication == AuthenticationKind.PrivateKey)
             {
-                key = string.IsNullOrEmpty(credentials.KeyPassphrase)
-                    ? new PrivateKeyFile(Environment.ExpandEnvironmentVariables(profile.PrivateKeyPath))
-                    : new PrivateKeyFile(Environment.ExpandEnvironmentVariables(profile.PrivateKeyPath), credentials.KeyPassphrase);
+                if (!string.IsNullOrEmpty(credentials.PrivateKeyContent))
+                {
+                    var keyBytes = System.Text.Encoding.UTF8.GetBytes(credentials.PrivateKeyContent);
+                    try
+                    {
+                        using var stream = new MemoryStream(keyBytes, writable: false);
+                        key = string.IsNullOrEmpty(credentials.KeyPassphrase)
+                            ? new PrivateKeyFile(stream)
+                            : new PrivateKeyFile(stream, credentials.KeyPassphrase);
+                    }
+                    finally { CryptographicOperations.ZeroMemory(keyBytes); }
+                }
+                else
+                {
+                    key = string.IsNullOrEmpty(credentials.KeyPassphrase)
+                        ? new PrivateKeyFile(Environment.ExpandEnvironmentVariables(profile.PrivateKeyPath))
+                        : new PrivateKeyFile(Environment.ExpandEnvironmentVariables(profile.PrivateKeyPath), credentials.KeyPassphrase);
+                }
                 authentication = new PrivateKeyAuthenticationMethod(profile.Username, key);
             }
             else authentication = new PasswordAuthenticationMethod(profile.Username, credentials.Password);

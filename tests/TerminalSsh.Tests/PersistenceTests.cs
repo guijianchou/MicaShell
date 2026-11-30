@@ -22,9 +22,13 @@ public sealed class PersistenceTests : IDisposable
         Assert.Equal(profile.Id, saved.Id);
         Assert.Equal(profile.PrivateKeyPath, saved.PrivateKeyPath);
         Assert.True(saved.UseTmux);
-        using var json = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(_directory, "connections.json")));
-        Assert.DoesNotContain(json.RootElement[0].EnumerateObject(), p => p.Name.Contains("Password", StringComparison.OrdinalIgnoreCase));
-        Assert.DoesNotContain(json.RootElement[0].EnumerateObject(), p => p.Name.Contains("Passphrase", StringComparison.OrdinalIgnoreCase));
+        var raw = await File.ReadAllTextAsync(Path.Combine(_directory, "connections.json"));
+        using var json = JsonDocument.Parse(raw);
+        Assert.Equal("terminal-ssh-encrypted", json.RootElement.GetProperty("format").GetString());
+        Assert.Equal("AES-256-GCM", json.RootElement.GetProperty("alg").GetString());
+        Assert.DoesNotContain("example.test", raw, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("tester", raw, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("id_ed25519", raw, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("secret", new Credentials("secret", "secret").ToString());
     }
 

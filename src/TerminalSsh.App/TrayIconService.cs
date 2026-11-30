@@ -46,7 +46,7 @@ internal sealed class TrayIconService : IDisposable
         {
             Size = (uint)Marshal.SizeOf<NotifyIconData>(), Window = owner, Id = (uint)_subclassId,
             Flags = 0x01 | 0x02 | 0x04 | 0x80, CallbackMessage = CallbackMessage, Icon = _icon,
-            Tip = "Terminal SSH", Info = "", InfoTitle = ""
+            Tip = "MicaShell", Info = "", InfoTitle = ""
         };
         _subclassed = SetWindowSubclass(owner, _callback, _subclassId, 0);
         if (!_subclassed) { ReleaseIcon(); return; }

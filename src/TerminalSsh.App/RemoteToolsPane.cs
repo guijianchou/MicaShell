@@ -48,7 +48,7 @@ internal sealed class RemoteToolsPane : UserControl, IAsyncDisposable
         var root = (Grid)Microsoft.UI.Xaml.Markup.XamlReader.Load("""
             <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                   xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-                  Padding="12,6,12,4" RowSpacing="3" Background="{ThemeResource WorkspaceSurfaceBrush}">
+                  Padding="12,6,12,4" RowSpacing="3" Background="Transparent">
               <Grid.RowDefinitions>
                 <RowDefinition Height="32"/><RowDefinition Height="32"/><RowDefinition Height="24"/>
                 <RowDefinition Height="*"/><RowDefinition Height="23"/>

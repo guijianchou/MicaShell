@@ -171,7 +171,7 @@ static async Task<int> Worker(string[] arguments)
     }
     if (mode == "hold-lock")
     {
-        var path = Directory.EnumerateFiles(root, ".terminal-instance-*.lock").Single();
+        var path = Directory.EnumerateFiles(root, ".micashell-instance-*.lock").Single();
         using var instanceLock = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
         await Publish(arguments[2], "ready");
         while (!File.Exists(arguments[3])) await Task.Delay(30);

@@ -14,6 +14,9 @@ public sealed class AppPreferencesTests : IDisposable
         var preferences = await new PreferencesStore(_directory).LoadAsync();
         Assert.Equal(new AppPreferences(), preferences);
         Assert.Equal("en-US", preferences.Language);
+        Assert.True(preferences.RememberWindowSize);
+        Assert.False(preferences.KeepInTray);
+        Assert.False(preferences.EnableDiagnosticLogging);
         Assert.Null(preferences.Validate());
         Assert.False(Directory.Exists(_directory));
     }
@@ -24,7 +27,7 @@ public sealed class AppPreferencesTests : IDisposable
         var expected = new AppPreferences
         {
             Language = "zh-CN", Theme = "system", FontSize = 22, ScrollbackLines = 50000,
-            CursorBlink = false, CopyOnSelect = true, MinimizeToTray = true, CloseBehavior = "tray",
+            CursorBlink = false, CopyOnSelect = true, UseSystemTray = true, EnableDiagnosticLogging = true,
             ConfirmOnExit = false, RememberWindowSize = false, WindowWidth = 1800, WindowHeight = 1000,
             DefaultKeepAliveSeconds = 45, DefaultAutoReconnect = false, DefaultReconnectAttempts = 9
         };
@@ -99,4 +102,22 @@ public sealed class AppPreferencesTests : IDisposable
     }
 
     public void Dispose() { if (Directory.Exists(_directory)) Directory.Delete(_directory, recursive: true); }
+
+    [Theory]
+    [InlineData(true, "exit", true)]
+    [InlineData(false, "tray", true)]
+    [InlineData(false, "exit", false)]
+    public async Task UnifiedTrayChoiceMigratesLegacySettingsAndExplicitOffWins(bool minimize, string close, bool expected)
+    {
+        Directory.CreateDirectory(_directory);
+        await File.WriteAllTextAsync(Path.Combine(_directory, "preferences.json"), JsonSerializer.Serialize(new { MinimizeToTray = minimize, CloseBehavior = close }));
+        var store = new PreferencesStore(_directory);
+        var legacy = await store.LoadAsync();
+        Assert.Equal(expected, legacy.KeepInTray);
+        Assert.False(legacy.EnableDiagnosticLogging);
+        await store.SaveAsync(legacy with { UseSystemTray = false });
+        Assert.False((await store.LoadAsync()).KeepInTray);
+        await store.SaveAsync(legacy with { UseSystemTray = true });
+        Assert.True((await store.LoadAsync()).KeepInTray);
+    }
 }

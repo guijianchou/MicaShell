@@ -117,6 +117,8 @@ internal static class RemoteWorkspaceChecks
             Check(second.IsSupported && second.Hostname == "test-host", "SSH exec metrics hostname");
             Check(second.CpuPercent is { } cpu && Math.Abs(cpu - 15) < 0.001, "CPU delta percentage");
             Check(second.MemoryTotalBytes == 1073741824 && second.MemoryUsedBytes == 536870912, "memory KiB conversion");
+            Check(first.SwapTotalBytes == 2147483648 && first.SwapUsedBytes == 536870912 &&
+                second.SwapTotalBytes == 2147483648 && second.SwapUsedBytes == 536870912, "swap capacity and usage from meminfo KiB counters");
             Check(second.DiskTotalBytes == 2147483648 && second.DiskUsedBytes == 1073741824, "disk KiB conversion");
             Check(second.OperatingSystem == "Ubuntu 24.04.3 LTS" && second.Kernel == "6.8.0-79-generic" &&
                 second.Architecture == "x86_64" && second.CpuModel == "AMD EPYC 7B13" && second.CpuCores == 8, "server OS and CPU identity");
@@ -125,6 +127,7 @@ internal static class RemoteWorkspaceChecks
             Check(second.NetworkReceiveBytesPerSecond == 2048 && second.NetworkSendBytesPerSecond == 1024, "network rates use remote elapsed time");
             pass("SSH exec deterministic Linux metrics parse CPU deltas, memory, and disk sizes");
             pass("SSH exec reports OS, kernel, architecture, CPU identity, load, and network rates");
+            pass("SSH exec reports Linux swap capacity and usage independently from RAM");
         }
 
         var monitorOnlyProfile = profile.Clone();
