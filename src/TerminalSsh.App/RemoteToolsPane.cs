@@ -38,11 +38,13 @@ internal sealed class RemoteToolsPane : UserControl, IAsyncDisposable
 
     public RemoteToolsPane(ConnectionProfile profile, Credentials credentials, KnownHostsStore knownHosts,
         Func<HostKeyChallenge, Task<HostKeyDecision>> confirmHostKey,
-        Func<ContentDialog, CancellationToken, Task<ContentDialogResult>> showDialog)
+        Func<ContentDialog, CancellationToken, Task<ContentDialogResult>> showDialog,
+        RemoteUploadCleanupLedger? uploadCleanup = null)
     {
         HorizontalContentAlignment = HorizontalAlignment.Stretch;
         VerticalContentAlignment = VerticalAlignment.Stretch;
-        _createRemote = () => new RemoteWorkspaceService(profile, credentials, knownHosts, confirmHostKey);
+        var cleanup = uploadCleanup ?? new RemoteUploadCleanupLedger();
+        _createRemote = () => new RemoteWorkspaceService(profile, credentials, knownHosts, confirmHostKey, cleanup);
         _remote = _createRemote();
         _showDialog = showDialog;
         var root = (Grid)Microsoft.UI.Xaml.Markup.XamlReader.Load("""
@@ -117,7 +119,7 @@ internal sealed class RemoteToolsPane : UserControl, IAsyncDisposable
         _newFolder.Click += async (_, _) => await RunAsync(NewFolderAsync);
         _download.Click += async (_, _) =>
         {
-            if (_list.SelectedItem is FileRow { Entry.IsDirectory: false } row)
+            if (_list.SelectedItem is FileRow { Entry.CanDownload: true } row)
                 await RunAsync(ct => DownloadAsync(row.Entry, ct));
         };
         _cancel.Click += (_, _) => _activeOperation?.Cancel();
@@ -139,7 +141,7 @@ internal sealed class RemoteToolsPane : UserControl, IAsyncDisposable
               <Grid ColumnSpacing="12" MinHeight="24"><Grid.ColumnDefinitions><ColumnDefinition Width="*" MinWidth="100"/><ColumnDefinition Width="72"/><ColumnDefinition Width="130"/></Grid.ColumnDefinitions>
                 <Grid ColumnSpacing="9"><Grid.ColumnDefinitions><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                   <FontIcon Glyph="{Binding Glyph}" FontSize="14" Foreground="{ThemeResource WorkspaceAccentBrush}"/>
-                  <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Name}"/>
+                  <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Detail}"/>
                 </Grid>
                 <TextBlock Grid.Column="1" Text="{Binding Size}" Foreground="{ThemeResource WorkspaceMutedBrush}" FontSize="11" VerticalAlignment="Center"/>
                 <TextBlock Grid.Column="2" Text="{Binding Modified}" Foreground="{ThemeResource WorkspaceMutedBrush}" FontSize="11" VerticalAlignment="Center"/>
@@ -331,6 +333,7 @@ internal sealed class RemoteToolsPane : UserControl, IAsyncDisposable
         var overwrite = false;
         if (existing is not null)
         {
+            if (existing.IsSymbolicLink) throw new IOException(T("An upload cannot replace a symbolic link. Choose a different name.", "上传不能替换符号链接。请选择其他文件名。"));
             if (existing.IsDirectory) throw new IOException(T("A directory already has that name.", "已存在同名目录。"));
             if (!await ConfirmAsync(T("Replace remote file?", "覆盖远端文件？"), JoinPath(_currentPath, file.Name), T("Replace", "覆盖"), ct)) return;
             overwrite = true;
@@ -344,7 +347,7 @@ internal sealed class RemoteToolsPane : UserControl, IAsyncDisposable
 
     private async Task DownloadAsync(RemoteFileEntry entry, CancellationToken ct)
     {
-        if (entry.IsDirectory) return;
+        if (!entry.CanDownload) return;
         if (entry.Name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || entry.Name.EndsWith('.') || entry.Name.EndsWith(' '))
             throw new IOException(T("This remote filename is not valid on Windows. Rename it before downloading.", "此远端文件名不适用于 Windows。请重命名后下载。"));
         var picker = new FolderPicker { SuggestedStartLocation = PickerLocationId.Downloads, CommitButtonText = T("Download here", "下载到此处") };
@@ -382,7 +385,10 @@ internal sealed class RemoteToolsPane : UserControl, IAsyncDisposable
 
     private async Task DeleteAsync(RemoteFileEntry entry, CancellationToken ct)
     {
-        if (!await ConfirmAsync(T("Delete remote item?", "删除远端项目？"), entry.FullPath + "\n\n" + T("This cannot be undone. Only empty folders can be deleted.", "此操作无法撤销。只能删除空文件夹。"), T("Delete", "删除"), ct)) return;
+        var warning = entry.IsSymbolicLink
+            ? T("Only this symbolic link will be deleted. Its target will be kept.", "只删除此符号链接，其指向的目标将保留。")
+            : T("This cannot be undone. Only empty folders can be deleted.", "此操作无法撤销。只能删除空文件夹。");
+        if (!await ConfirmAsync(T("Delete remote item?", "删除远端项目？"), entry.FullPath + "\n\n" + warning, T("Delete", "删除"), ct)) return;
         await _remote.DeleteAsync(entry.FullPath, entry.IsDirectory, ct);
         await LoadDirectoryAsync(_currentPath, ct);
     }
@@ -422,7 +428,7 @@ internal sealed class RemoteToolsPane : UserControl, IAsyncDisposable
                 item.Tag = entry;
                 item.IsEnabled = CanOperate && !_busy && entry is not null;
             }
-            download.IsEnabled &= entry?.IsDirectory == false;
+            download.IsEnabled &= entry?.CanDownload == true;
             _openMenus.Add(menu);
         };
         menu.Closed += (_, _) => _openMenus.Remove(menu);
@@ -458,9 +464,9 @@ internal sealed class RemoteToolsPane : UserControl, IAsyncDisposable
         _upload.IsEnabled = _newFolder.IsEnabled = enabled && _hasListing;
         _list.IsEnabled = enabled;
         var selected = (_list.SelectedItem as FileRow)?.Entry;
-        _download.IsEnabled = enabled && selected is { IsDirectory: false };
+        _download.IsEnabled = enabled && selected is { CanDownload: true };
         _more.IsEnabled = enabled && selected is not null;
-        _selection.Text = selected?.Name ?? "";
+        _selection.Text = selected is null ? "" : new FileRow(selected).Detail;
         _progress.IsActive = _busy;
         _progress.Visibility = _busy ? Visibility.Visible : Visibility.Collapsed;
         _statusIcon.Visibility = _busy ? Visibility.Collapsed : Visibility.Visible;
@@ -522,8 +528,16 @@ internal sealed class RemoteToolsPane : UserControl, IAsyncDisposable
     private sealed record FileRow(RemoteFileEntry Entry)
     {
         public string Name => Entry.Name;
-        public string Glyph => Entry.IsDirectory ? "\uE8B7" : "\uE7C3";
-        public string Size => Entry.IsDirectory ? "—" : FormatBytes(Entry.Size);
+        public string Glyph => Entry.IsSymbolicLink ? "\uE71B" : Entry.IsDirectory ? "\uE8B7" : "\uE7C3";
+        public string Size => Entry.IsDirectory || !Entry.CanDownload ? "—" : FormatBytes(Entry.Size);
+        public string Detail => !Entry.IsSymbolicLink ? Entry.Name : Entry.Name + " · " + (Entry.LinkTargetKind switch
+        {
+            RemoteLinkTargetKind.Directory => T("Directory link", "目录链接"),
+            RemoteLinkTargetKind.File => T("File link", "文件链接"),
+            RemoteLinkTargetKind.Missing => T("Broken link · target missing", "失效链接 · 目标不存在"),
+            RemoteLinkTargetKind.PermissionDenied => T("Link · target permission denied", "链接 · 无权访问目标"),
+            _ => T("Link · target unavailable", "链接 · 目标不可用")
+        });
         public string Modified => Entry.LastWriteTime.ToString("yyyy-MM-dd HH:mm");
     }
 
@@ -592,7 +606,7 @@ internal sealed class RemoteToolsPane : UserControl, IAsyncDisposable
             if (!ReferenceEquals(menu.Target, container) ||
                 actions.Any(action => !ReferenceEquals(action.Tag, target.Entry)))
                 throw new Exception("SFTP context actions targeted the selected row instead of the opened row");
-            if (actions[0].IsEnabled == target.Entry.IsDirectory || !actions[1].IsEnabled || !actions[2].IsEnabled)
+            if (actions[0].IsEnabled != target.Entry.CanDownload || !actions[1].IsEnabled || !actions[2].IsEnabled)
                 throw new Exception("The SFTP menu enabled incompatible operations for its target type");
             if (!ReferenceEquals(_list.SelectedItem, selected))
                 throw new Exception("Opening another SFTP row's context menu changed the existing selection");

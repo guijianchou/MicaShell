@@ -19,11 +19,11 @@
     <OutputPath Condition="'$(OutputPath)' == ''">..\..\x64\$(Configuration)\</OutputPath>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>0.5.0</Version>
+    <Version>0.6.0</Version>
     <AssemblyName>MicaShell</AssemblyName>
     <Product>MicaShell</Product>
     <AssemblyTitle>MicaShell</AssemblyTitle>
-    <Description>Native Windows 11 encrypted SSH workspace built with WinUI 3 and Mica.</Description>
+    <Description>Native Windows 11 SSH workspace with SFTP and server monitoring, built with WinUI 3 and Mica.</Description>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.2.0" />

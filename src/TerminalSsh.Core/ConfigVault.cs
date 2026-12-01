@@ -35,6 +35,9 @@ public sealed class ConfigVault : IDisposable
     private const int EnvelopeVersion = 1;
     private const string KeyAlgorithm = "AES-256-GCM";
     private const string KeyFileName = "vault-key.json";
+    private const string PendingRotationName = ".vault-rotation";
+    internal const string PendingProfileTransactionName = ".profile-transaction";
+    private static readonly string[] SensitiveFileNames = ["connections.json", "known-hosts.json", "credentials.vault"];
     private const int DekLength = 32;
     private const int SaltLength = 32;
     private const int NonceLength = 12;
@@ -45,8 +48,9 @@ public sealed class ConfigVault : IDisposable
 
     private readonly string _directory;
     private readonly string _keyPath;
-    private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly SemaphoreSlim _gate;
     private byte[]? _dek;
+    private string? _keyIdentity;
     private VaultProtectionMode _mode = VaultProtectionMode.Dpapi;
     private bool _disposed;
 
@@ -57,7 +61,8 @@ public sealed class ConfigVault : IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(configDirectory);
         _directory = Path.GetFullPath(configDirectory);
         _keyPath = Path.Combine(_directory, KeyFileName);
-        RefreshModeFromDisk();
+        // Independent vault instances for the same directory must coordinate recovery and key changes.
+        _gate = JsonStorage.Gate(_keyPath);
     }
 
     public static ConfigVault ForDirectory(string configDirectory)
@@ -76,8 +81,14 @@ public sealed class ConfigVault : IDisposable
     {
         get
         {
-            if (_dek is null) RefreshModeFromDisk();
-            return _mode;
+            _gate.Wait();
+            try
+            {
+                RecoverPendingCoreAsync().GetAwaiter().GetResult();
+                RefreshModeFromDisk();
+                return _mode;
+            }
+            finally { _gate.Release(); }
         }
     }
 
@@ -107,6 +118,7 @@ public sealed class ConfigVault : IDisposable
         await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
+            await RecoverPendingCoreAsync().ConfigureAwait(false);
             if (!File.Exists(_keyPath)) return false;
             var doc = await ReadKeyDocumentAsync().ConfigureAwait(false);
             if (doc.Mode != "passphrase")
@@ -131,6 +143,7 @@ public sealed class ConfigVault : IDisposable
                 var aad = Encoding.UTF8.GetBytes("TerminalSsh.VaultKey.v1:passphrase");
                 aes.Decrypt(nonce, ciphertext, tag, dek, aad);
                 ReplaceDek(dek);
+                _keyIdentity = KeyIdentity(doc);
                 _mode = VaultProtectionMode.Passphrase;
                 return true;
             }
@@ -167,24 +180,30 @@ public sealed class ConfigVault : IDisposable
         if (string.IsNullOrEmpty(newPassphrase) || newPassphrase.Length < 6)
             throw new ArgumentException(CoreText.Get("Master password must be at least 6 characters.", "主密码长度至少为 6 个字符。"));
 
-        await _gate.WaitAsync().ConfigureAwait(false);
+        var fileGates = await AcquireSensitiveFileGatesAsync().ConfigureAwait(false);
         try
         {
-            if (File.Exists(_keyPath))
+            await _gate.WaitAsync().ConfigureAwait(false);
+            try
             {
-                var existing = await ReadKeyDocumentAsync().ConfigureAwait(false);
-                if (existing.Mode == "passphrase")
+                await RecoverPendingCoreAsync().ConfigureAwait(false);
+                if (File.Exists(_keyPath))
                 {
-                    if (string.IsNullOrEmpty(currentPassphrase))
-                        throw new UnauthorizedAccessException(CoreText.Get("Enter the current master password to change it.", "请输入当前主密码以进行修改。"));
-                    if (!VerifyPassphraseAgainstDoc(existing, currentPassphrase))
-                        throw new UnauthorizedAccessException(CoreText.Get("The current master password is incorrect.", "当前主密码不正确。"));
+                    var existing = await ReadKeyDocumentAsync().ConfigureAwait(false);
+                    if (existing.Mode == "passphrase")
+                    {
+                        if (string.IsNullOrEmpty(currentPassphrase))
+                            throw new UnauthorizedAccessException(CoreText.Get("Enter the current master password to change it.", "请输入当前主密码以进行修改。"));
+                        if (!VerifyPassphraseAgainstDoc(existing, currentPassphrase))
+                            throw new UnauthorizedAccessException(CoreText.Get("The current master password is incorrect.", "当前主密码不正确。"));
+                    }
                 }
+                var oldDek = await EnsureUnlockedCoreAsync().ConfigureAwait(false);
+                await RotateVaultCoreAsync(oldDek, VaultProtectionMode.Passphrase, newPassphrase).ConfigureAwait(false);
             }
-            var oldDek = await EnsureUnlockedCoreAsync().ConfigureAwait(false);
-            await RotateVaultCoreAsync(oldDek, VaultProtectionMode.Passphrase, newPassphrase).ConfigureAwait(false);
+            finally { _gate.Release(); }
         }
-        finally { _gate.Release(); }
+        finally { ReleaseSensitiveFileGates(fileGates); }
     }
 
     /// <summary>
@@ -197,31 +216,49 @@ public sealed class ConfigVault : IDisposable
         if (string.IsNullOrEmpty(currentPassphrase))
             throw new UnauthorizedAccessException(CoreText.Get("Enter the current master password.", "请输入当前主密码。"));
 
-        await _gate.WaitAsync().ConfigureAwait(false);
+        var fileGates = await AcquireSensitiveFileGatesAsync().ConfigureAwait(false);
         try
         {
-            if (!File.Exists(_keyPath))
+            await _gate.WaitAsync().ConfigureAwait(false);
+            try
             {
-                _mode = VaultProtectionMode.Dpapi;
-                return;
+                await RecoverPendingCoreAsync().ConfigureAwait(false);
+                if (!File.Exists(_keyPath))
+                {
+                    _mode = VaultProtectionMode.Dpapi;
+                    return;
+                }
+                var existing = await ReadKeyDocumentAsync().ConfigureAwait(false);
+                if (existing.Mode != "passphrase")
+                {
+                    _mode = VaultProtectionMode.Dpapi;
+                    return;
+                }
+                if (!VerifyPassphraseAgainstDoc(existing, currentPassphrase))
+                    throw new UnauthorizedAccessException(CoreText.Get("The current master password is incorrect.", "当前主密码不正确。"));
+                var oldDek = await EnsureUnlockedCoreAsync().ConfigureAwait(false);
+                await RotateVaultCoreAsync(oldDek, VaultProtectionMode.Dpapi, passphrase: null).ConfigureAwait(false);
             }
-            var existing = await ReadKeyDocumentAsync().ConfigureAwait(false);
-            if (existing.Mode != "passphrase")
-            {
-                _mode = VaultProtectionMode.Dpapi;
-                return;
-            }
-            if (!VerifyPassphraseAgainstDoc(existing, currentPassphrase))
-                throw new UnauthorizedAccessException(CoreText.Get("The current master password is incorrect.", "当前主密码不正确。"));
-            var oldDek = await EnsureUnlockedCoreAsync().ConfigureAwait(false);
-            await RotateVaultCoreAsync(oldDek, VaultProtectionMode.Dpapi, passphrase: null).ConfigureAwait(false);
+            finally { _gate.Release(); }
         }
-        finally { _gate.Release(); }
+        finally { ReleaseSensitiveFileGates(fileGates); }
     }
 
     internal async Task<(T? Value, bool WasPlaintext)> ReadEncryptedJsonAsync<T>(string path, string purpose)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            await RecoverPendingCoreAsync().ConfigureAwait(false);
+            return await ReadEncryptedJsonCoreAsync<T>(path, purpose).ConfigureAwait(false);
+        }
+        finally { _gate.Release(); }
+    }
+
+    // The caller holds the directory-wide vault gate for the complete snapshot.
+    private async Task<(T? Value, bool WasPlaintext)> ReadEncryptedJsonCoreAsync<T>(string path, string purpose)
+    {
         if (!File.Exists(path)) return (default, false);
         var raw = await File.ReadAllBytesAsync(path).ConfigureAwait(false);
         var root = JsonSerializer.Deserialize<JsonElement>(raw, JsonStorage.Options);
@@ -232,7 +269,7 @@ public sealed class ConfigVault : IDisposable
             if (envelope.Version != EnvelopeVersion || envelope.Alg != KeyAlgorithm || envelope.Purpose != purpose)
                 throw new InvalidDataException(CoreText.Get("The encrypted configuration header does not match this file. The original file was preserved.", "加密配置头与当前文件不匹配。原文件已保留。"));
 
-            var plaintext = await DecryptEnvelopeAsync(envelope, purpose).ConfigureAwait(false);
+            var plaintext = DecryptBytes(envelope, await EnsureUnlockedCoreAsync().ConfigureAwait(false), purpose);
             try
             {
                 var value = JsonSerializer.Deserialize<T>(plaintext, JsonStorage.Options)
@@ -258,6 +295,7 @@ public sealed class ConfigVault : IDisposable
             await _gate.WaitAsync().ConfigureAwait(false);
             try
             {
+                await RecoverPendingCoreAsync().ConfigureAwait(false);
                 var dek = await EnsureUnlockedCoreAsync().ConfigureAwait(false);
                 var envelope = EncryptBytes(plaintext, dek, purpose);
                 await JsonStorage.WriteAsync(path, envelope).ConfigureAwait(false);
@@ -270,15 +308,138 @@ public sealed class ConfigVault : IDisposable
         }
     }
 
-    private async Task<byte[]> DecryptEnvelopeAsync(EncryptedEnvelope envelope, string purpose)
+    internal async Task RecoverAsync()
     {
         await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
-            var dek = await EnsureUnlockedCoreAsync().ConfigureAwait(false);
-            return DecryptBytes(envelope, dek, purpose);
+            await RecoverPendingCoreAsync().ConfigureAwait(false);
         }
         finally { _gate.Release(); }
+    }
+
+    internal async Task<IReadOnlyList<ConnectionProfile>> AccessProfilesAsync(
+        Action<List<ConnectionProfile>, Dictionary<string, SavedCredential>>? mutation, CancellationToken ct)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var fileGates = await AcquireSensitiveFileGatesAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await _gate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                // A pending commit always completes before another snapshot can be read or changed.
+                // Callers must compare their expected profile to this recovered, authoritative state.
+                await RecoverPendingCoreAsync().ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                var (profiles, _) = await ReadEncryptedJsonCoreAsync<List<ConnectionProfile>>(
+                    Path.Combine(_directory, "connections.json"), "connections").ConfigureAwait(false);
+                var (credentials, _) = await ReadEncryptedJsonCoreAsync<Dictionary<string, SavedCredential>>(
+                    Path.Combine(_directory, "credentials.vault"), "credentials").ConfigureAwait(false);
+                profiles ??= [];
+                credentials ??= new(StringComparer.Ordinal);
+                ProfileStore.Validate(profiles);
+                ValidateCredentialMap(credentials);
+                if (mutation is not null)
+                {
+                    mutation(profiles, credentials);
+                    ProfileStore.Validate(profiles);
+                    ValidateCredentialMap(credentials);
+                    ct.ThrowIfCancellationRequested();
+                    await CommitProfilesCoreAsync(profiles, credentials, ct).ConfigureAwait(false);
+                }
+                return profiles.Select(profile => profile.Clone()).ToArray();
+            }
+            finally { _gate.Release(); }
+        }
+        finally { ReleaseSensitiveFileGates(fileGates); }
+    }
+
+    private static void ValidateCredentialMap(Dictionary<string, SavedCredential> credentials)
+    {
+        if (credentials.Any(pair => string.IsNullOrWhiteSpace(pair.Key) || pair.Value is null))
+            throw new InvalidDataException(CoreText.Get("The credential store contains an invalid entry. Original files were preserved.", "凭据存储包含无效项，原文件已保留。"));
+    }
+
+    private async Task CommitProfilesCoreAsync(List<ConnectionProfile> profiles,
+        Dictionary<string, SavedCredential> credentials, CancellationToken ct)
+    {
+        var stage = Path.Combine(_directory, ".profile-transaction-staging-" + Guid.NewGuid().ToString("N"));
+        var pending = Path.Combine(_directory, PendingProfileTransactionName);
+        var published = false;
+        try
+        {
+            var dek = await EnsureUnlockedCoreAsync().ConfigureAwait(false);
+            var manifest = new RotationManifest { KeyIdentity = _keyIdentity };
+            Directory.CreateDirectory(stage);
+            await StageEncryptedProfileFileAsync(stage, "connections.json", "connections", profiles, dek, manifest).ConfigureAwait(false);
+            await StageEncryptedProfileFileAsync(stage, "credentials.vault", "credentials", credentials, dek, manifest).ConfigureAwait(false);
+            await WriteTempJsonAsync(Path.Combine(stage, "manifest.json"), manifest).ConfigureAwait(false);
+            // Cancellation is safe until this rename. After publication the complete new
+            // generation must finish, regardless of a dialog/window cancellation token.
+            ct.ThrowIfCancellationRequested();
+            Directory.Move(stage, pending);
+            published = true;
+            await RecoverProfileTransactionCoreAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (published && ex is IOException or UnauthorizedAccessException)
+        {
+            throw new ConfigCommitPendingException(CoreText.Get(
+                "The profile update is pending. Close applications holding configuration files, then reload the workspace to complete recovery before making further changes.",
+                "主机配置更新尚待完成。请关闭占用配置文件的程序，然后重新加载工作区完成恢复后再继续修改。"), ex);
+        }
+        finally { if (!published) TryDeleteRotationDirectory(stage); }
+    }
+
+    private static async Task StageEncryptedProfileFileAsync<T>(string stage, string name, string purpose,
+        T value, byte[] dek, RotationManifest manifest)
+    {
+        var plaintext = JsonSerializer.SerializeToUtf8Bytes(value, JsonStorage.Options);
+        try { await StageRotationFileAsync(stage, name, EncryptBytes(plaintext, dek, purpose), manifest).ConfigureAwait(false); }
+        finally { CryptographicOperations.ZeroMemory(plaintext); }
+    }
+
+    private async Task RecoverPendingCoreAsync()
+    {
+        if (Directory.Exists(Path.Combine(_directory, PendingRotationName)) &&
+            Directory.Exists(Path.Combine(_directory, PendingProfileTransactionName)))
+            throw new InvalidDataException(CoreText.Get("Conflicting pending configuration updates were found. Recovery files were preserved.", "发现冲突的待完成配置更新，恢复文件已保留。"));
+        await RecoverRotationCoreAsync().ConfigureAwait(false);
+        await RecoverProfileTransactionCoreAsync().ConfigureAwait(false);
+    }
+
+    private async Task RecoverProfileTransactionCoreAsync()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var pending = Path.Combine(_directory, PendingProfileTransactionName);
+        if (!Directory.Exists(pending)) return;
+        var manifest = JsonSerializer.Deserialize<RotationManifest>(
+            await File.ReadAllBytesAsync(Path.Combine(pending, "manifest.json")).ConfigureAwait(false), JsonStorage.Options);
+        if (manifest?.Version != 1 || manifest.Files is null || manifest.Files.Count != 2 ||
+            !manifest.Files.ContainsKey("connections.json") || !manifest.Files.ContainsKey("credentials.vault") ||
+            string.IsNullOrEmpty(manifest.KeyIdentity) ||
+            !string.Equals(manifest.KeyIdentity, KeyIdentity(await ReadKeyDocumentAsync().ConfigureAwait(false)), StringComparison.Ordinal))
+            throw new InvalidDataException(CoreText.Get("The pending profile update is invalid. Recovery files were preserved.", "待完成的主机配置更新无效，恢复文件已保留。"));
+
+        var payloads = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        foreach (var (name, expectedHash) in manifest.Files)
+        {
+            var bytes = await File.ReadAllBytesAsync(Path.Combine(pending, name)).ConfigureAwait(false);
+            if (!string.Equals(expectedHash, Convert.ToHexString(SHA256.HashData(bytes)), StringComparison.Ordinal))
+                throw new InvalidDataException(CoreText.Get("A pending profile update file is damaged. Recovery files were preserved.", "待完成的主机配置更新文件已损坏，恢复文件已保留。"));
+            var envelope = JsonSerializer.Deserialize<EncryptedEnvelope>(bytes, JsonStorage.Options);
+            if (envelope is null || envelope.Format != EnvelopeFormat || envelope.Version != EnvelopeVersion ||
+                envelope.Alg != KeyAlgorithm || envelope.Purpose != (name == "connections.json" ? "connections" : "credentials"))
+                throw new InvalidDataException(CoreText.Get("A pending profile update header is invalid. Recovery files were preserved.", "待完成的主机配置更新头无效，恢复文件已保留。"));
+            payloads.Add(name, bytes);
+        }
+        // Preserve full prepared copies until the commit is marked complete. Either file
+        // can fail to replace; subsequent reads must replay both before exposing a snapshot.
+        foreach (var name in new[] { "connections.json", "credentials.vault" })
+            await JsonStorage.WriteBytesAsync(Path.Combine(_directory, name), payloads[name]).ConfigureAwait(false);
+        var completed = Path.Combine(_directory, ".profile-transaction-completed-" + Guid.NewGuid().ToString("N"));
+        Directory.Move(pending, completed);
+        TryDeleteRotationDirectory(completed);
     }
 
     private async Task RotateVaultCoreAsync(byte[] oldDek, VaultProtectionMode targetMode, string? passphrase)
@@ -292,7 +453,9 @@ public sealed class ConfigVault : IDisposable
 
         var decryptedPayloads = new List<(string Path, string Purpose, byte[] Plaintext)>();
         var newDek = RandomNumberGenerator.GetBytes(DekLength);
-        var staged = new List<(string TempPath, string DestPath)>();
+        var stage = Path.Combine(_directory, ".vault-rotation-staging-" + Guid.NewGuid().ToString("N"));
+        var pending = Path.Combine(_directory, PendingRotationName);
+        var published = false;
         try
         {
             // 1. Decrypt all existing sensitive config files with the old DEK (or read legacy plaintext).
@@ -317,49 +480,129 @@ public sealed class ConfigVault : IDisposable
                 decryptedPayloads.Add((filePath, purpose, plaintext));
             }
 
-            // 2. Build the new wrapped vault key document.
+            // Stage a complete, flushed replacement generation before publishing its commit intent.
             var newKeyDoc = targetMode == VaultProtectionMode.Passphrase
                 ? WrapDekWithPassphrase(newDek, passphrase!)
                 : WrapDekWithDpapi(newDek);
-
-            Directory.CreateDirectory(_directory);
-            var keyTemp = _keyPath + ".rot." + Guid.NewGuid().ToString("N") + ".tmp";
-            await WriteTempJsonAsync(keyTemp, newKeyDoc).ConfigureAwait(false);
-            staged.Add((keyTemp, _keyPath));
-
-            // 3. Re-encrypt every sensitive file to a flushed temporary file with the new DEK.
+            Directory.CreateDirectory(stage);
+            var manifest = new RotationManifest();
+            await StageRotationFileAsync(stage, KeyFileName, newKeyDoc, manifest).ConfigureAwait(false);
             foreach (var (filePath, purpose, plaintext) in decryptedPayloads)
             {
                 var env = EncryptBytes(plaintext, newDek, purpose);
-                var temp = filePath + ".rot." + Guid.NewGuid().ToString("N") + ".tmp";
-                await WriteTempJsonAsync(temp, env).ConfigureAwait(false);
-                staged.Add((temp, filePath));
+                await StageRotationFileAsync(stage, Path.GetFileName(filePath), env, manifest).ConfigureAwait(false);
             }
+            await WriteTempJsonAsync(Path.Combine(stage, "manifest.json"), manifest).ConfigureAwait(false);
 
-            // 4. Commit all staged files atomically.
-            foreach (var (temp, dest) in staged)
-                File.Move(temp, dest, overwrite: true);
-
+            // Directory rename publishes the complete intent atomically. After this point recovery
+            // always rolls forward, using ciphertext copies and the NEW wrapped key only.
+            Directory.Move(stage, pending);
+            published = true;
+            await RecoverRotationCoreAsync().ConfigureAwait(false);
             ReplaceDek(newDek);
+            _keyIdentity = KeyIdentity(newKeyDoc);
             newDek = null; // Ownership transferred to _dek
             _mode = targetMode;
+        }
+        catch (Exception ex) when (published && ex is IOException or UnauthorizedAccessException)
+        {
+            throw new IOException(CoreText.Get(
+                "The vault update is pending. Close applications holding configuration files and retry. Recovery will complete the newly selected protection settings; if a master password was set, use the new password.",
+                "保险库更新尚待完成。请关闭占用配置文件的程序后重试。恢复时将完成新选择的保护设置；如果设置了主密码，请使用新密码。"), ex);
         }
         finally
         {
             if (newDek is not null) CryptographicOperations.ZeroMemory(newDek);
             foreach (var (_, _, plaintext) in decryptedPayloads) CryptographicOperations.ZeroMemory(plaintext);
-            foreach (var (temp, _) in staged)
-            {
-                if (File.Exists(temp)) try { File.Delete(temp); } catch { }
-            }
+            // A published pending generation must survive both an I/O error and process termination.
+            if (!published) TryDeleteRotationDirectory(stage);
         }
+    }
+
+    private async Task<SemaphoreSlim[]> AcquireSensitiveFileGatesAsync(CancellationToken ct = default)
+    {
+        var gates = SensitiveFileNames.Select(name => JsonStorage.Gate(Path.Combine(_directory, name))).ToArray();
+        var acquired = 0;
+        try
+        {
+            // Stores take their file gate before the vault gate; rotation follows that same order.
+            for (; acquired < gates.Length; acquired++) await gates[acquired].WaitAsync(ct).ConfigureAwait(false);
+            return gates;
+        }
+        catch
+        {
+            for (var i = acquired - 1; i >= 0; i--) gates[i].Release();
+            throw;
+        }
+    }
+
+    private static void ReleaseSensitiveFileGates(SemaphoreSlim[] gates)
+    {
+        for (var i = gates.Length - 1; i >= 0; i--) gates[i].Release();
+    }
+
+    private static async Task StageRotationFileAsync<T>(string stage, string name, T data, RotationManifest manifest)
+    {
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(data, JsonStorage.Options);
+        await WriteTempBytesAsync(Path.Combine(stage, name), bytes).ConfigureAwait(false);
+        manifest.Files[name] = Convert.ToHexString(SHA256.HashData(bytes));
+    }
+
+    private async Task RecoverRotationCoreAsync()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var pending = Path.Combine(_directory, PendingRotationName);
+        if (!Directory.Exists(pending)) return;
+        var manifest = JsonSerializer.Deserialize<RotationManifest>(
+            await File.ReadAllBytesAsync(Path.Combine(pending, "manifest.json")).ConfigureAwait(false), JsonStorage.Options);
+        if (manifest?.Version != 1 || manifest.Files is null || !manifest.Files.ContainsKey(KeyFileName) ||
+            manifest.Files.Keys.Any(name => name != KeyFileName && !SensitiveFileNames.Contains(name, StringComparer.Ordinal)))
+            throw new InvalidDataException(CoreText.Get("The pending vault update is invalid. Its recovery files were preserved.", "待完成的保险库更新无效。恢复文件已保留。"));
+
+        // Verify the complete generation before replacing any live file. Retain these staged copies
+        // until all replacements and the completion rename succeed, making recovery idempotent.
+        var payloads = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        foreach (var (name, expectedHash) in manifest.Files)
+        {
+            var bytes = await File.ReadAllBytesAsync(Path.Combine(pending, name)).ConfigureAwait(false);
+            if (!string.Equals(expectedHash, Convert.ToHexString(SHA256.HashData(bytes)), StringComparison.Ordinal))
+                throw new InvalidDataException(CoreText.Get("A pending vault update file is damaged. Its recovery files were preserved.", "待完成的保险库更新文件已损坏。恢复文件已保留。"));
+            payloads.Add(name, bytes);
+        }
+        foreach (var name in SensitiveFileNames)
+            if (payloads.TryGetValue(name, out var bytes))
+                await JsonStorage.WriteBytesAsync(Path.Combine(_directory, name), bytes).ConfigureAwait(false);
+        await JsonStorage.WriteBytesAsync(_keyPath, payloads[KeyFileName]).ConfigureAwait(false);
+
+        // A cleanup failure must never replay a completed snapshot over later user edits.
+        var completed = Path.Combine(_directory, ".vault-rotation-completed-" + Guid.NewGuid().ToString("N"));
+        Directory.Move(pending, completed);
+        ClearDek();
+        RefreshModeFromDisk();
+        TryDeleteRotationDirectory(completed);
+    }
+
+    private static void TryDeleteRotationDirectory(string path)
+    {
+        try { if (Directory.Exists(path)) Directory.Delete(path, recursive: true); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    private sealed class RotationManifest
+    {
+        public int Version { get; set; } = 1;
+        public Dictionary<string, string> Files { get; set; } = new(StringComparer.Ordinal);
+        public string? KeyIdentity { get; set; }
     }
 
     private async Task<byte[]> EnsureUnlockedCoreAsync()
     {
-        if (_dek is not null) return _dek;
+        ObjectDisposedException.ThrowIf(_disposed, this);
         if (!File.Exists(_keyPath))
         {
+            if (_dek is not null)
+                throw new InvalidDataException(CoreText.Get("The vault key file is missing. Original files were preserved.", "保险库密钥文件缺失。原文件已保留。"));
             // First-time initialization: create a DPAPI-protected random 256-bit DEK.
             var fresh = RandomNumberGenerator.GetBytes(DekLength);
             try
@@ -367,6 +610,7 @@ public sealed class ConfigVault : IDisposable
                 var doc = WrapDekWithDpapi(fresh);
                 await JsonStorage.WriteAsync(_keyPath, doc).ConfigureAwait(false);
                 ReplaceDek(fresh);
+                _keyIdentity = KeyIdentity(doc);
                 fresh = null;
                 _mode = VaultProtectionMode.Dpapi;
                 return _dek!;
@@ -378,6 +622,9 @@ public sealed class ConfigVault : IDisposable
         }
 
         var existing = await ReadKeyDocumentAsync().ConfigureAwait(false);
+        var identity = KeyIdentity(existing);
+        if (_dek is not null && _keyIdentity == identity) return _dek;
+        ClearDek();
         if (existing.Mode == "passphrase")
         {
             _mode = VaultProtectionMode.Passphrase;
@@ -388,6 +635,7 @@ public sealed class ConfigVault : IDisposable
 
         var dek = UnwrapDekWithDpapi(existing);
         ReplaceDek(dek);
+        _keyIdentity = identity;
         _mode = VaultProtectionMode.Dpapi;
         return _dek!;
     }
@@ -398,6 +646,9 @@ public sealed class ConfigVault : IDisposable
         return JsonSerializer.Deserialize<VaultKeyDocument>(raw, JsonStorage.Options)
             ?? throw new InvalidDataException(CoreText.Get("The vault key file is empty.", "保险库密钥文件为空。"));
     }
+
+    private static string KeyIdentity(VaultKeyDocument document) =>
+        Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(document, JsonStorage.Options)));
 
     private static bool VerifyPassphraseAgainstDoc(VaultKeyDocument doc, string passphrase)
     {
@@ -559,9 +810,12 @@ public sealed class ConfigVault : IDisposable
         format.GetString() == EnvelopeFormat;
 
     private static async Task WriteTempJsonAsync<T>(string tempPath, T data)
+        => await WriteTempBytesAsync(tempPath, JsonSerializer.SerializeToUtf8Bytes(data, JsonStorage.Options)).ConfigureAwait(false);
+
+    private static async Task WriteTempBytesAsync(string tempPath, ReadOnlyMemory<byte> data)
     {
         await using var stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-        await JsonSerializer.SerializeAsync(stream, data, JsonStorage.Options).ConfigureAwait(false);
+        await stream.WriteAsync(data).ConfigureAwait(false);
         await stream.FlushAsync().ConfigureAwait(false);
         stream.Flush(flushToDisk: true);
     }
@@ -574,6 +828,7 @@ public sealed class ConfigVault : IDisposable
 
     private void ClearDek()
     {
+        _keyIdentity = null;
         if (_dek is not null)
         {
             CryptographicOperations.ZeroMemory(_dek);
@@ -583,10 +838,14 @@ public sealed class ConfigVault : IDisposable
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
-        ClearDek();
-        _gate.Dispose();
+        _gate.Wait();
+        try
+        {
+            if (_disposed) return;
+            _disposed = true;
+            ClearDek();
+        }
+        finally { _gate.Release(); }
     }
 
     private sealed class VaultKeyDocument
@@ -762,6 +1021,7 @@ public sealed class CredentialStore(string directory, ConfigVault? vault = null)
         await gate.WaitAsync().ConfigureAwait(false);
         try
         {
+            await _vault.RecoverAsync().ConfigureAwait(false);
             if (!File.Exists(_path)) return;
             var (map, _) = await _vault.ReadEncryptedJsonAsync<Dictionary<string, SavedCredential>>(_path, Purpose).ConfigureAwait(false);
             if (map is null || !map.Remove(profileId)) return;
@@ -777,6 +1037,7 @@ public sealed class CredentialStore(string directory, ConfigVault? vault = null)
         await gate.WaitAsync().ConfigureAwait(false);
         try
         {
+            await _vault.RecoverAsync().ConfigureAwait(false);
             if (File.Exists(_path)) File.Delete(_path);
         }
         finally { gate.Release(); }

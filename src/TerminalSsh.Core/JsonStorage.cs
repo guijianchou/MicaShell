@@ -18,6 +18,9 @@ internal static class JsonStorage
     }
 
     internal static async Task WriteAsync<T>(string path, T data)
+        => await WriteBytesAsync(path, JsonSerializer.SerializeToUtf8Bytes(data, Options)).ConfigureAwait(false);
+
+    internal static async Task WriteBytesAsync(string path, ReadOnlyMemory<byte> data)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -25,7 +28,7 @@ internal static class JsonStorage
         {
             await using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
-                await JsonSerializer.SerializeAsync(stream, data, Options).ConfigureAwait(false);
+                await stream.WriteAsync(data).ConfigureAwait(false);
                 await stream.FlushAsync().ConfigureAwait(false);
                 stream.Flush(flushToDisk: true);
             }
@@ -88,7 +91,7 @@ public sealed class ProfileStore(string directory, ConfigVault? vault = null)
         finally { gate.Release(); }
     }
 
-    private static void Validate(IReadOnlyCollection<ConnectionProfile> profiles)
+    internal static void Validate(IReadOnlyCollection<ConnectionProfile> profiles)
     {
         if (profiles.Any(p => p is null)) throw new InvalidDataException(CoreText.Get("The connection list contains an empty entry. The original file was preserved.", "连接列表包含空项目。原文件已保留。"));
         foreach (var profile in profiles)

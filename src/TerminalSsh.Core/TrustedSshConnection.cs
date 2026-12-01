@@ -28,25 +28,33 @@ internal sealed class TrustedSshConnection<TClient> : IDisposable where TClient 
         {
             if (profile.Authentication == AuthenticationKind.PrivateKey)
             {
-                if (!string.IsNullOrEmpty(credentials.PrivateKeyContent))
+                try
                 {
-                    var keyBytes = System.Text.Encoding.UTF8.GetBytes(credentials.PrivateKeyContent);
-                    try
+                    if (!string.IsNullOrEmpty(credentials.PrivateKeyContent))
                     {
-                        using var stream = new MemoryStream(keyBytes, writable: false);
-                        key = string.IsNullOrEmpty(credentials.KeyPassphrase)
-                            ? new PrivateKeyFile(stream)
-                            : new PrivateKeyFile(stream, credentials.KeyPassphrase);
+                        var keyBytes = System.Text.Encoding.UTF8.GetBytes(credentials.PrivateKeyContent);
+                        try
+                        {
+                            using var stream = new MemoryStream(keyBytes, writable: false);
+                            key = string.IsNullOrEmpty(credentials.KeyPassphrase)
+                                ? new PrivateKeyFile(stream)
+                                : new PrivateKeyFile(stream, credentials.KeyPassphrase);
+                        }
+                        finally { CryptographicOperations.ZeroMemory(keyBytes); }
                     }
-                    finally { CryptographicOperations.ZeroMemory(keyBytes); }
+                    else
+                    {
+                        key = string.IsNullOrEmpty(credentials.KeyPassphrase)
+                            ? new PrivateKeyFile(Environment.ExpandEnvironmentVariables(profile.PrivateKeyPath))
+                            : new PrivateKeyFile(Environment.ExpandEnvironmentVariables(profile.PrivateKeyPath), credentials.KeyPassphrase);
+                    }
+                    authentication = new PrivateKeyAuthenticationMethod(profile.Username, key);
                 }
-                else
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException or
+                    Renci.SshNet.Common.SshException or ArgumentException)
                 {
-                    key = string.IsNullOrEmpty(credentials.KeyPassphrase)
-                        ? new PrivateKeyFile(Environment.ExpandEnvironmentVariables(profile.PrivateKeyPath))
-                        : new PrivateKeyFile(Environment.ExpandEnvironmentVariables(profile.PrivateKeyPath), credentials.KeyPassphrase);
+                    throw new SshCredentialException(CoreText.Get("Could not read or unlock the private key.", "无法读取或解锁私钥。"), ex);
                 }
-                authentication = new PrivateKeyAuthenticationMethod(profile.Username, key);
             }
             else authentication = new PasswordAuthenticationMethod(profile.Username, credentials.Password);
 

@@ -38,7 +38,7 @@ internal static class DebugWindowCapture
             if (hwnd == 0 || GetWindowThreadProcessId(hwnd, out var processId) == 0 || processId != (uint)Environment.ProcessId)
                 throw new InvalidOperationException("The supplied HWND does not belong to this fixture process.");
             if (!IsWindowVisible(hwnd) || IsIconic(hwnd))
-                throw new InvalidOperationException("The fixture window must be visible and restored before capture.");
+                throw new InvalidOperationException($"The fixture window must be visible and restored before capture (visible={IsWindowVisible(hwnd)}, iconic={IsIconic(hwnd)}, appWindowVisible={window.AppWindow.IsVisible}).");
 
             // Native drawing runs on the caller's UI thread after composition settles.
             var capture = CapturePixels(hwnd);

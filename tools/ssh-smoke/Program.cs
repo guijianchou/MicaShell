@@ -4,7 +4,7 @@ using System.Text;
 using System.Text.Json;
 using TerminalSsh.Core;
 
-if (args.Length is < 2 or > 3) throw new ArgumentException("Usage: SshSmoke <python.exe> <fixture-directory> [--workspace-only]");
+if (args.Length is < 2 or > 3) throw new ArgumentException("Usage: SshSmoke <python.exe> <fixture-directory> [--workspace-only|--large-banner-only]");
 var directory = Path.Combine(Path.GetFullPath(args[1]), ".runs", Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(directory);
 var statePath = Path.Combine(directory, "server.json");
@@ -33,6 +33,13 @@ try
         Interlocked.Increment(ref trustPrompts);
         Check(challenge.Fingerprint.StartsWith("SHA256:", StringComparison.Ordinal), "SHA256 fingerprint supplied");
         return Task.FromResult(HostKeyDecision.TrustAndSave);
+    }
+
+    if (args.Length == 3 && args[2] == "--large-banner-only")
+    {
+        await LargeBannerChecks.RunAsync(profile, credentials, store, Trust, directory, Pass);
+        await SaveResult(port);
+        return;
     }
 
     if (args.Length == 3 && args[2] == "--workspace-only")
@@ -173,6 +180,8 @@ try
         await session.DisconnectAsync().WaitAsync(TimeSpan.FromSeconds(5));
         Pass("Host-key confirmation can exceed the 15-second SSH handshake timeout");
     }
+
+    await LargeBannerChecks.RunAsync(profile, credentials, store, Trust, directory, Pass);
 
     await RemoteWorkspaceChecks.RunAsync(profile, credentials, store, mismatchStore, directory,
         state.RootElement.GetProperty("sftpRoot").GetString()!, Pass);

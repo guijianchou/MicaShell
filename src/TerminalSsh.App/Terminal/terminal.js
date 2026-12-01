@@ -1,10 +1,31 @@
-(() => {
+﻿(() => {
   'use strict';
 
   const bridge = window.chrome?.webview;
+  const frontendRevision = 'ssh-mica-transparent-20261201';
   const send = (message) => bridge?.postMessage(message);
   const utf8 = new TextEncoder();
   let copyOnSelect = false;
+  let active = true;
+  let fontSize = 14;
+  const monospaceFonts = "Consolas, 'Courier New', monospace";
+  function visibleHost() {
+    const host = document.getElementById('terminal');
+    return active && host?.clientWidth > 0 && host.clientHeight > 0 ? host : null;
+  }
+  function applyVisibleFontSize() {
+    // xterm's DOM fallback retains its previous valid character metrics when
+    // measured at zero size. Leave its options untouched until the host is visible.
+    if (!visibleHost()) return false;
+    if (terminal.options.fontSize !== fontSize) {
+      terminal.options.fontSize = fontSize;
+      return true;
+    }
+    return false;
+  }
+  function updateFont() {
+    if (applyVisibleFontSize()) scheduleFit();
+  }
   const dark = {
     background: '#11161d', foreground: '#dde5eb', cursor: '#79dbc5',
     cursorAccent: '#11161d', selectionBackground: '#2c534c',
@@ -16,12 +37,13 @@
     brightCyan: '#a0ece7', brightWhite: '#f4f8fb'
   };
   const light = {
-    background: '#fafbfd', foreground: '#24313b', cursor: '#0b856e',
-    cursorAccent: '#fafbfd', selectionBackground: '#c7e3dc',
-    selectionInactiveBackground: '#dce6e9',
-    black: '#26313b', red: '#b22b42', green: '#29783d', yellow: '#8b650e',
-    blue: '#2167ad', magenta: '#8340a3', cyan: '#087d80', white: '#d9dfe5',
-    brightBlack: '#657582', brightRed: '#c5334b', brightGreen: '#35864a',
+    // Transparent WebView/WinUI composition reveals the window's Mica material.
+    background: '#00000000', foreground: '#30363d', cursor: '#08765f',
+    cursorAccent: '#f4f5f6', selectionBackground: '#cbd4de',
+    selectionInactiveBackground: '#d7dce2',
+    black: '#26313b', red: '#b22b42', green: '#267139', yellow: '#82600e',
+    blue: '#2167ad', magenta: '#8340a3', cyan: '#087378', white: '#d9dfe5',
+    brightBlack: '#58636f', brightRed: '#c5334b', brightGreen: '#35864a',
     brightYellow: '#997219', brightBlue: '#3176b9', brightMagenta: '#9455b2',
     brightCyan: '#148b8f', brightWhite: '#f7f9fa'
   };
@@ -29,10 +51,10 @@
   const terminal = new Terminal({
     cursorBlink: !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
     cursorStyle: 'bar', cursorWidth: 2,
-    fontFamily: "Consolas, 'Courier New', monospace",
+    fontFamily: monospaceFonts,
     fontSize: 14, fontWeight: '400', fontWeightBold: '600', lineHeight: 1.14,
-    scrollback: 10000, theme: dark, allowProposedApi: false,
-    screenReaderMode: true, rightClickSelectsWord: true,
+    scrollback: 10000, theme: dark, allowProposedApi: false, allowTransparency: true,
+    screenReaderMode: true, rightClickSelectsWord: false,
     convertEol: false, drawBoldTextInBrightColors: false
   });
   const fit = new FitAddon.FitAddon();
@@ -68,7 +90,7 @@
     return !handled;
   };
   terminal.attachCustomKeyEventHandler((event) => {
-    if (event.code !== 'KeyC' && event.code !== 'KeyV') return true;
+    if (event.code !== 'KeyC' && event.code !== 'KeyV' && event.code !== 'Insert') return true;
     if (event.type === 'keyup') {
       const handled = clipboardKeys.get(event.code) === true;
       clipboardKeys.delete(event.code);
@@ -78,12 +100,16 @@
     if (event.repeat && clipboardKeys.has(event.code))
       return keyResult(event, clipboardKeys.get(event.code));
 
-    const handled = event.ctrlKey && !event.altKey && !event.metaKey &&
-      (event.code === 'KeyV' || event.shiftKey || terminal.hasSelection());
+    const isCtrlCopy = event.code === 'KeyC' && event.ctrlKey && !event.altKey && !event.metaKey &&
+      (event.shiftKey || terminal.hasSelection());
+    const isCtrlPaste = event.code === 'KeyV' && event.ctrlKey && !event.altKey && !event.metaKey;
+    const isCopyInsert = event.code === 'Insert' && event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey;
+    const isPasteInsert = event.code === 'Insert' && event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey;
+    const handled = isCtrlCopy || isCtrlPaste || isCopyInsert || isPasteInsert;
     clipboardKeys.set(event.code, handled);
     if (!handled) return true;
     if (!event.repeat) {
-      if (event.code === 'KeyV') send({ type: 'paste-request' });
+      if (isCtrlPaste || isPasteInsert) send({ type: 'paste-request' });
       else if (terminal.hasSelection()) send({ type: 'copy', text: terminal.getSelection() });
     }
     return keyResult(event, true);
@@ -92,8 +118,9 @@
 
   let frame = 0;
   function fitToHost() {
-    const host = document.getElementById('terminal');
-    if (!host || host.clientWidth <= 0 || host.clientHeight <= 0) return;
+    const host = visibleHost();
+    if (!host) return;
+    applyVisibleFontSize();
     fit.fit();
     // Guard against fractional DPI subpixel rounding overflowing the bottom edge.
     const screen = host.querySelector?.('.xterm-screen');
@@ -101,6 +128,7 @@
       const overflow = screen.getBoundingClientRect().bottom - host.getBoundingClientRect().bottom;
       if (overflow > 0.5 && terminal.rows > 1) terminal.resize(terminal.cols, terminal.rows - 1);
     }
+    terminal.refresh(0, terminal.rows - 1);
   }
   function scheduleFit() {
     if (frame) cancelAnimationFrame(frame);
@@ -120,16 +148,23 @@
         if (typeof message.data !== 'string') return;
         try {
           const binary = atob(message.data);
-          terminal.write(Uint8Array.from(binary, (character) => character.charCodeAt(0)));
-        } catch { /* Invalid host messages never become terminal input. */ }
+          const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+          terminal.write(bytes, () => {
+            if (Number.isSafeInteger(message.id)) send({ type: 'output-ack', id: message.id });
+          });
+        } catch {
+          // A renderer refusal must be visible to the producer. It must never be
+          // treated as successful consumption, otherwise subsequent data is lost.
+          if (Number.isSafeInteger(message.id)) send({ type: 'output-error', id: message.id });
+        }
         break;
       case 'clear': terminal.clear(); break;
-      case 'copy-selection':
-        if (terminal.hasSelection()) send({ type: 'copy', text: terminal.getSelection() });
-        break;
+      case 'select-all': terminal.selectAll(); break;
       // A replacement SSH shell must not inherit alternate-screen or input modes
-      // left behind by a disconnected full-screen application.
-      case 'reset': terminal.reset(); scheduleFit(); break;
+      // left behind by a disconnected full-screen application. Queue CAN + RIS
+      // with the output: synchronous reset can run before pending old writes.
+      // CAN also terminates an incomplete OSC/CSI/DCS from the previous shell.
+      case 'reset': terminal.write('\x18\x1bc', scheduleFit); break;
       case 'focus':
         window.focus();
         terminal.focus();
@@ -141,8 +176,17 @@
         break;
       case 'font':
         if (Number.isFinite(message.size)) {
-          terminal.options.fontSize = Math.max(10, Math.min(30, Math.round(message.size)));
-          scheduleFit();
+          fontSize = Math.max(10, Math.min(30, Math.round(message.size)));
+          updateFont();
+        }
+        break;
+      case 'visibility':
+        if (typeof message.active !== 'boolean') break;
+        active = message.active;
+        if (active) scheduleFit();
+        else {
+          if (frame) cancelAnimationFrame(frame);
+          frame = 0;
         }
         break;
       case 'preferences':
@@ -174,15 +218,27 @@
       case 'message':
         if (typeof message.text === 'string') {
           const text = message.text.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ');
-          terminal.write(`\r\n\x1b[38;2;126;164;171m[Terminal SSH] ${text}\x1b[0m\r\n`);
+          // Status lines have no background of their own, even if the remote TUI
+          // left a colored background or inverse-video attribute active.
+          terminal.write(`\x1b[0m\x1b[49m\r\n\x1b[90m[MicaShell] ${text}\x1b[0m\r\n`);
         }
         break;
     }
   });
 
-  // Clipboard data is mediated by the native host, keeping browser permissions unnecessary.
-  document.addEventListener('contextmenu', (event) => event.preventDefault());
-  send({ type: 'ready' });
+  // Clipboard and context-menu actions are mediated by the native WinUI host.
+  document.addEventListener('contextmenu', (event) => {
+    event.preventDefault();
+    const selection = terminal.hasSelection() ? terminal.getSelection() : '';
+    send({
+      type: 'context-menu',
+      x: Number.isFinite(event.clientX) ? event.clientX : 0,
+      y: Number.isFinite(event.clientY) ? event.clientY : 0,
+      hasSelection: selection.length > 0,
+      selection
+    });
+  });
+  send({ type: 'ready', revision: frontendRevision });
   fitToHost();
   send({ type: 'resize', columns: terminal.cols, rows: terminal.rows });
   terminal.focus();

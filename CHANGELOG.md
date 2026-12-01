@@ -1,6 +1,45 @@
-# Changelog
+﻿# Changelog
 
 All notable changes to **MicaShell** (formerly *Terminal SSH*) are documented in this file.
+
+## 0.6.0 — 2026-12-01
+
+- Committed host profiles and saved credentials through one recoverable encrypted transaction for create/edit, delete and successful authentication correction. Rejected stale profile edits, reloaded authoritative state after failures, and disabled mutations with Retry when recovery remains blocked. Published transactions recover forward before further operations.
+- Refused legacy migration while `.vault-rotation` or `.profile-transaction` is pending, preserving the source and destination until the old workspace completes recovery.
+- Added SSH-to-xterm flow control: writes use chunks of at most 64 KiB and wait for parsing callbacks to acknowledge consumption. Renderer errors and 30-second acknowledgement timeouts fail explicitly instead of silently discarding output.
+- Fixed private-key source switching: typing or browsing a file path replaces the previous imported-key source, re-importing clears the path, and cancel leaves saved credentials unchanged. Existing saved passphrases retain their blank-to-keep behavior.
+- Applied the latest PTY dimensions after handshake, including resize events while connecting or reconnecting.
+- Kept canceled-upload cleanup records across SFTP service replacement within the owning terminal, scoped by host, port, username and verified host-key fingerprint. Cleanup removes only recorded staging paths.
+- Added symbolic-link types and resolved target states to SFTP: directory navigation and regular-file download follow resolved targets; rename/delete preserve the link operation, and upload refuses link destinations. Added protocol-level link fixtures and service-replacement cleanup regressions.
+- Unified Overview and sidebar session-state reduction so Connecting, Reconnecting and Failed are no longer displayed as Disconnected; connected sessions take precedence when several tabs belong to the same host.
+
+- Removed the redundant terminal toolbar overflow button beside Server, its duplicate menu handlers/state, and unused copy/selection bridge commands. Direct session buttons, tab menus, native right-click actions and keyboard shortcuts remain available.
+- Restyled Overview statistics, host cards, authentication/keepalive/tmux labels and actions with translucent semantic sky/indigo/violet/neutral fills, subtle borders and coordinated hover/pressed states instead of white button blocks.
+
+- Unified light workspace materials across the toolbar, SFTP, inspector, cards and tab headers using subtle neutral translucent layers instead of stacked opaque whites.
+- Versioned the terminal WebView origin by shipped asset content, preventing older terminal scripts/styles from being reused from the fixed-origin cache. Diagnostic logging identifies the executable and loaded frontend revision.
+- Reset background and inverse-video attributes before application status lines so a remote TUI cannot leave colored blocks behind after a failure or disconnect.
+
+- Removed local CMD, PowerShell and WSL support, including the sidebar, tab picker and “Open a local terminal” Overview entry.
+- Moved font-family selection to **Appearance → Interface font** for native GUI text, menus and dialogs. System Default remains the GUI default, with Noto Sans SC as an alternative. SSH text retains its fixed monospace stack and independent size setting; obsolete terminal font-family preferences are ignored.
+- Integrated the light SSH terminal with Mica using transparent WebView/xterm and its WinUI composition bridge to reveal the window Mica material. Terminal themes now follow inherited native theme changes reliably.
+- Retained authentication recovery, configuration protection and terminal lifecycle fixes from the review below.
+
+## Earlier 0.5.0 development review — 2026-11-30
+
+- Fixed native font dropdown commits being interrupted by synchronous settings disabling; apply hidden-terminal font changes after the terminal becomes visible and remeasure before fitting. Added optional font preference/render diagnostics and actual platform-font inspection in native tests.
+- Refined the light terminal to neutral low-saturation gray (`#E7E8EA`) with matching selection and native fallback colors.
+- Reconnect after authentication or private-key errors now offers an editable credential dialog and retries in the same terminal tab; cancel keeps the failed tab, ordinary network reconnects reuse the existing credentials, and optional credential updates are saved only after a successful connection.
+- Added terminal font choices for System Default and Noto Sans SC while preserving the existing Consolas default and font size.
+- Replaced the near-white light terminal canvas with a muted sage-gray palette, synchronized native/WebView backgrounds, and theme-aware status text.
+- Made vault key rotation recoverable after interrupted file replacement, serialized sensitive reads/writes with rotation, and invalidated stale keys across vault instances.
+- Fixed repeated master-password prompts, prevented settings edits from being lost during saves, and surfaced damaged credential-store errors without replacing the original file.
+- Added workspace loading error/retry behavior, canceled pending connection creation during shutdown, and discarded delayed clipboard input after reconnect or leaving its terminal.
+- Applied system HighContrast resources to programmatic workspace palettes and used desktop-compatible color-change notifications with activation fallback.
+- Serialized terminal parser reset with pending output, including unfinished control sequences from a disconnected session; corrected two cross-context JavaScript test assertions.
+- Preserved SFTP overwrite permissions and bounded temporary filenames so valid long names remain transferable.
+- Staged publishes before replacing existing outputs, preserved portable profiles, and added isolated failure/rollback regressions. Previous outputs and other user files are retained for manual review.
+- Added [REVIEW.md](REVIEW.md) with the review scope, evidence, limits, and follow-up priorities.
 
 ## 0.5.0 — 2026-11-29
 
@@ -37,6 +76,14 @@ All notable changes to **MicaShell** (formerly *Terminal SSH*) are documented in
   - Styled the **Server** monitor into translucent rounded WinUI 3 metric cards with a subtle area fill under the CPU history sparkline, and added a centered pill grabber on the SFTP resize divider.
 
 ### Fixed
+- **Terminal right-click context menu & clipboard shortcuts**:
+  - Replaced suppressed right-click behavior (`rightClickSelectsWord: true` + blank `preventDefault`) with a focused native WinUI 3 terminal context menu at the cursor offering **Copy**, **Paste**, **Select all**, and **Clear terminal**, preserving existing text selections on right-click and restoring keyboard focus cleanly after closing.
+  - Added `Ctrl+Insert` (copy selection) and `Shift+Insert` (paste) alongside `Ctrl+C`/`Ctrl+V` and `Ctrl+Shift+C/V`.
+- **Overview UI/UX upgrade & sidebar selection sync**:
+  - Redesigned the Overview dashboard with a host-accented **Selected Host Spotlight** card (live connection status pill, monospace endpoint with 1-click copy, semantic auth/vault/keepalive/tmux chips, and contextual Connect/Open terminal/Edit/Delete controls), an interactive 3-column live **Hosts & sessions / Encrypted vault / Workspace profile** status strip, empty-state onboarding, and cleaner Quick launch cards.
+  - Clicking an unconnected host in the sidebar while another VPS is connected switches the main pane to **Overview** displaying that host's spotlight card (with the background-session return banner at top), instead of remaining on another server's terminal. Clicking a connected host jumps directly back to its live terminal tab, and switching top tabs keeps sidebar selection in sync.
+- **Window minimize vs. close-to-tray behavior**:
+  - Fixed clicking the title-bar minimize button (`-`) hiding the window into the system tray when tray mode is enabled; minimize (`-`) now always minimizes normally to the Windows taskbar (pausing background server-monitor polling while keeping SSH alive), while the close button (`×`) hides to the system tray when **Close to system tray** is enabled.
 - **Keyboard focus lost after switching between multiple VPS tabs**:
   - Updated `TerminalPane.FocusTerminal()` to transfer native WinUI 3 keyboard focus to `WebView2` (`_web.Focus(FocusState.Programmatic)`) in addition to focusing xterm's `.xterm-helper-textarea`, with post-layout and `TabView` pointer-release focus handoff (guarded so modal dialogs keep focus). Users can now type immediately after switching tabs without clicking inside the terminal first.
 - **Terminal bottom/right viewport clipping**:

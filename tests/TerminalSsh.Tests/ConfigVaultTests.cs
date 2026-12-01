@@ -165,6 +165,142 @@ public sealed class ConfigVaultTests : IDisposable
         Assert.Equal("my-root-pw", (await new CredentialStore(_directory, dpapiAgain).GetAsync(p.Id))?.Password);
     }
 
+    [Theory]
+    [InlineData("connections.json")]
+    [InlineData("known-hosts.json")]
+    [InlineData("credentials.vault")]
+    [InlineData("vault-key.json")]
+    public async Task InterruptedRotationRecoversEveryFileOnNextOpen(string blockedFile)
+    {
+        var profile = new ConnectionProfile { Name = "Recover", Host = "recover.test", Username = "tester" };
+        string oldKey;
+        using (var vault = new ConfigVault(_directory))
+        {
+            await new ProfileStore(_directory, vault).SaveAsync([profile]);
+            await new KnownHostsStore(_directory, vault).TrustAsync(profile.Host, 22, "ssh-ed25519", "SHA256:original");
+            await new CredentialStore(_directory, vault).SaveAsync(profile.Id, new("recover-secret", ""));
+            oldKey = await File.ReadAllTextAsync(Path.Combine(_directory, "vault-key.json"));
+
+            // Windows permits reading the old generation but rejects replacing this destination.
+            // This exercises real filesystem failures at each step, rather than a mocked commit.
+            using (var held = new FileStream(Path.Combine(_directory, blockedFile), FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                var failure = await Assert.ThrowsAsync<IOException>(() => vault.SetMasterPasswordAsync("Recovered#2026"));
+                Assert.Contains("pending", failure.Message, StringComparison.OrdinalIgnoreCase);
+                Assert.True(Directory.Exists(Path.Combine(_directory, ".vault-rotation")));
+            }
+        }
+
+        using var reopened = new ConfigVault(_directory);
+        // Startup chooses its unlock flow only after completing the prepared generation.
+        Assert.True(reopened.RequiresPassphrase);
+        Assert.False(await reopened.TryUnlockAsync("Incorrect#2026"));
+        Assert.True(await reopened.TryUnlockAsync("Recovered#2026"));
+        Assert.Equal(profile.Id, Assert.Single(await new ProfileStore(_directory, reopened).LoadAsync()).Id);
+        Assert.Equal("SHA256:original", await new KnownHostsStore(_directory, reopened).GetFingerprintAsync(profile.Host, 22));
+        Assert.Equal("recover-secret", (await new CredentialStore(_directory, reopened).GetAsync(profile.Id))?.Password);
+        Assert.False(Directory.Exists(Path.Combine(_directory, ".vault-rotation")));
+        Assert.Empty(Directory.GetDirectories(_directory, ".vault-rotation-*"));
+        Assert.NotEqual(oldKey, await File.ReadAllTextAsync(Path.Combine(_directory, "vault-key.json")));
+    }
+
+    [Fact]
+    public async Task PendingRotationIsRecoveredBeforeClearingCredentialsAndNeverReplaysLaterEdits()
+    {
+        using var vault = new ConfigVault(_directory);
+        var profiles = new ProfileStore(_directory, vault);
+        var credentials = new CredentialStore(_directory, vault);
+        var profile = new ConnectionProfile { Name = "Original", Host = "recover.test", Username = "tester" };
+        await profiles.SaveAsync([profile]);
+        await credentials.SaveAsync(profile.Id, new("remove-me", ""));
+        using (var held = new FileStream(Path.Combine(_directory, "credentials.vault"), FileMode.Open, FileAccess.Read, FileShare.Read))
+            await Assert.ThrowsAsync<IOException>(() => vault.SetMasterPasswordAsync("Recovered#2026"));
+
+        // Clearing must complete pending recovery first, or a later read would resurrect the secret.
+        await credentials.ClearAllAsync();
+        Assert.False(File.Exists(Path.Combine(_directory, "credentials.vault")));
+        Assert.True(await vault.TryUnlockAsync("Recovered#2026"));
+        profile.Name = "Edited after recovery";
+        await profiles.SaveAsync([profile]);
+        using var reopened = new ConfigVault(_directory);
+        Assert.True(await reopened.TryUnlockAsync("Recovered#2026"));
+        Assert.Equal("Edited after recovery", Assert.Single(await new ProfileStore(_directory, reopened).LoadAsync()).Name);
+        Assert.Null(await new CredentialStore(_directory, reopened).GetAsync(profile.Id));
+    }
+
+    [Fact]
+    public async Task RotationSerializesWithConcurrentReadsAndWritesAcrossSensitiveFiles()
+    {
+        using var vault = new ConfigVault(_directory);
+        var profile = new ConnectionProfile { Name = "Concurrent", Host = "concurrent.test", Username = "tester" };
+        var profiles = new ProfileStore(_directory, vault);
+        var hosts = new KnownHostsStore(_directory, vault);
+        var credentials = new CredentialStore(_directory, vault);
+        await profiles.SaveAsync([profile]);
+
+        // Queue rotation behind the vault gate, with readers and independent file writes pending.
+        // Prior code read ciphertext outside this gate and could pair it with the replacement DEK.
+        var gate = JsonStorage.Gate(Path.Combine(_directory, "vault-key.json"));
+        await gate.WaitAsync();
+        Task rotation;
+        Task[] operations;
+        try
+        {
+            rotation = vault.SetMasterPasswordAsync("Concurrent#2026");
+            operations = Enumerable.Range(0, 12).Select(async index =>
+            {
+                Assert.Equal(profile.Id, Assert.Single(await profiles.LoadAsync()).Id);
+                await hosts.TrustAsync($"host{index}.test", 22, "ssh-ed25519", $"SHA256:{index}");
+                await credentials.SaveAsync($"credential-{index}", new($"secret-{index}", ""));
+            }).ToArray();
+        }
+        finally { gate.Release(); }
+        await Task.WhenAll(operations.Append(rotation)).WaitAsync(TimeSpan.FromSeconds(15));
+        using var reopened = new ConfigVault(_directory);
+        Assert.True(await reopened.TryUnlockAsync("Concurrent#2026"));
+        for (var index = 0; index < 12; index++)
+        {
+            Assert.Equal($"SHA256:{index}", await new KnownHostsStore(_directory, reopened).GetFingerprintAsync($"host{index}.test", 22));
+            Assert.Equal($"secret-{index}", (await new CredentialStore(_directory, reopened).GetAsync($"credential-{index}"))?.Password);
+        }
+    }
+
+    [Fact]
+    public async Task SeparateVaultInstancesInvalidateCachedKeyAfterAnotherInstanceRotates()
+    {
+        using var first = new ConfigVault(_directory);
+        var profile = new ConnectionProfile { Name = "Cache", Host = "cache.test", Username = "tester" };
+        await new ProfileStore(_directory, first).SaveAsync([profile]);
+        using var second = new ConfigVault(_directory);
+        Assert.Single(await new ProfileStore(_directory, second).LoadAsync());
+        Assert.True(second.IsUnlocked);
+        await first.SetMasterPasswordAsync("Rotated#2026");
+        await Assert.ThrowsAsync<VaultLockedException>(() => new ProfileStore(_directory, second).LoadAsync());
+        Assert.True(second.RequiresPassphrase);
+        Assert.True(await second.TryUnlockAsync("Rotated#2026"));
+        Assert.Single(await new ProfileStore(_directory, second).LoadAsync());
+    }
+
+    [Theory]
+    [InlineData("../connections.json")]
+    [InlineData("preferences.json")]
+    [InlineData("C:\\outside.json")]
+    public async Task PendingRecoveryRejectsUnexpectedManifestPathsBeforeReplacingFiles(string unexpectedName)
+    {
+        using var vault = new ConfigVault(_directory);
+        await new ProfileStore(_directory, vault).SaveAsync([new ConnectionProfile { Name = "Safe", Host = "safe.test", Username = "tester" }]);
+        var originalKey = await File.ReadAllBytesAsync(Path.Combine(_directory, "vault-key.json"));
+        using (var held = new FileStream(Path.Combine(_directory, "connections.json"), FileMode.Open, FileAccess.Read, FileShare.Read))
+            await Assert.ThrowsAsync<IOException>(() => vault.SetMasterPasswordAsync("Recovered#2026"));
+        var manifestPath = Path.Combine(_directory, ".vault-rotation", "manifest.json");
+        var manifest = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(manifestPath))!;
+        manifest["Files"]!.AsObject()[unexpectedName] = "invalid-hash";
+        await File.WriteAllTextAsync(manifestPath, manifest.ToJsonString());
+        await Assert.ThrowsAsync<InvalidDataException>(() => vault.TryUnlockAsync("Recovered#2026"));
+        Assert.Equal(originalKey, await File.ReadAllBytesAsync(Path.Combine(_directory, "vault-key.json")));
+        Assert.True(Directory.Exists(Path.Combine(_directory, ".vault-rotation")));
+    }
+
     public void Dispose()
     {
         ConfigVault.ReleaseSharedForTest(_directory);

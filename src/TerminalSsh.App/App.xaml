@@ -8,8 +8,13 @@
     <ResourceDictionary Source="Themes/WorkspaceResources.xaml"/>
    </ResourceDictionary.MergedDictionaries>
    <FontFamily x:Key="ContentControlThemeFontFamily">Segoe UI Variable</FontFamily>
+   <FontFamily x:Key="TextControlThemeFontFamily">Segoe UI Variable</FontFamily>
+   <FontFamily x:Key="GuiFontFamily">Segoe UI Variable</FontFamily>
    <Style TargetType="TextBlock">
     <Setter Property="FontFamily" Value="{ThemeResource ContentControlThemeFontFamily}"/>
+   </Style>
+   <Style TargetType="RichTextBlock">
+    <Setter Property="FontFamily" Value="{ThemeResource GuiFontFamily}"/>
    </Style>
    <Style x:Key="WorkspaceToolButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
     <Setter Property="Background" Value="Transparent"/>

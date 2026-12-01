@@ -35,6 +35,11 @@ internal sealed class SettingsPane : UserControl
     private readonly DispatcherTimer _saveStatusTimer = new() { Interval = TimeSpan.FromSeconds(3) };
     private AppPreferences _preferences;
     private bool _saving;
+    private int _pendingChoiceSaves;
+    private readonly Dictionary<string, int> _choiceVersions = [];
+#if DEBUG
+    private Func<string, int, Task>? _beforeChoiceCommit;
+#endif
     private string _active = "general";
     private static string T(string english, string chinese) => Localization.Text(english, chinese);
 
@@ -156,6 +161,15 @@ internal sealed class SettingsPane : UserControl
         if (!_saving) Render(animate: false);
     }
 
+    public void SelectSection(string key)
+    {
+        if (!_sections.TryGetValue(key, out var item)) return;
+        _active = key;
+        _navList.SelectedItem = item;
+        Render(animate: false);
+        _scroll.ChangeView(0, 0, null, disableAnimation: true);
+    }
+
     private void UpdateContentWidth()
     {
         var viewport = _scroll.ViewportWidth > 0 ? _scroll.ViewportWidth : _scroll.ActualWidth;
@@ -238,7 +252,7 @@ internal sealed class SettingsPane : UserControl
         if (_preferences.Language != Localization.CurrentLanguage)
             _section.Children.Add(new InfoBar { IsOpen = true, IsClosable = false, Severity = InfoBarSeverity.Informational, Message = T("Restart MicaShell to use the selected language.", "重启 MicaShell 后使用所选语言。") });
         AddGroup(T("Window behavior", "窗口行为"));
-        AddToggle(T("Minimize or close to tray", "最小化或关闭时收起到托盘"), T("Keep SSH sessions running in the tray. Use Exit in the tray menu to quit.", "在托盘中保持 SSH 会话运行。通过托盘菜单中的“退出”结束应用。"), _preferences.KeepInTray,
+        AddToggle(T("Close to system tray", "关闭时收起到系统托盘"), T("Clicking the close button (×) hides MicaShell to the system tray and keeps SSH sessions running. Minimize (-) stays on the taskbar; use Exit in the tray menu to quit.", "点击右上角关闭按钮 (×) 时隐藏到系统托盘并保持 SSH 会话运行；最小化按钮 (-) 正常收起到任务栏。通过托盘菜单中的“退出”结束应用。"), _preferences.KeepInTray,
             value => _preferences with { UseSystemTray = value });
         AddToggle(T("Confirm before exiting", "退出前确认"), T("Ask before closing active connections when exiting the application.", "退出应用且存在活动连接时询问确认。"), _preferences.ConfirmOnExit,
             value => _preferences with { ConfirmOnExit = value });
@@ -249,13 +263,17 @@ internal sealed class SettingsPane : UserControl
         AddChoice(T("App theme", "应用主题"), T("Changes apply immediately to the workspace and open terminals.", "立即应用于工作区和已打开的终端。"),
             [T("Dark", "深色"), T("Light", "浅色"), T("Use system setting", "跟随系统")], _preferences.Theme switch { "light" => 1, "system" => 2, _ => 0 },
             index => _preferences with { Theme = index switch { 1 => "light", 2 => "system", _ => "dark" } });
+        AddChoice(T("Interface font", "界面字体"),
+            T("Applies immediately to the app interface. System Default uses Windows UI fonts for the current app language; Noto Sans SC falls back to those fonts when unavailable. SSH terminal text keeps its monospace font.",
+                "立即应用于应用界面。系统默认按当前应用语言使用 Windows 界面字体；未安装 Noto Sans SC 时回退到系统字体。SSH 终端保持等宽字体。"),
+            [T("System Default", "系统默认"), "Noto Sans SC"],
+            _preferences.GuiFontFamily == "noto-sans-sc" ? 1 : 0,
+            index => _preferences with { GuiFontFamily = index == 1 ? "noto-sans-sc" : "system" });
     }
 
     private void Terminal()
     {
         AddGroup(T("Text and cursor", "文字与光标"));
-        var family = new TextBlock { Text = "Consolas, 'Courier New', monospace", FontFamily = new FontFamily("Consolas"), IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap };
-        _section.Children.Add(Card(T("Font family", "字体"), T("Consolas is used first. Courier New and the system monospace font are fallbacks.", "优先使用 Consolas，随后回退到 Courier New 和系统等宽字体。"), family));
         AddNumber(T("Font size", "字号"), T("Pixels. Default: 14. Applies to open terminals.", "像素。默认值为 14，应用于已打开的终端。"), _preferences.FontSize, 10, 26, 1,
             value => _preferences with { FontSize = value });
         AddToggle(T("Blinking cursor", "光标闪烁"), T("Animate the terminal cursor. Windows reduced-motion preferences are respected.", "让终端光标闪烁，并遵循 Windows 减少动态效果的设置。"), _preferences.CursorBlink,
@@ -389,13 +407,13 @@ internal sealed class SettingsPane : UserControl
                 throw new ArgumentException(T("Master password must be at least 6 characters.", "主密码长度至少为 6 个字符。"));
             if (newBox.Password != confirmBox.Password)
                 throw new ArgumentException(T("The two passwords do not match.", "两次输入的主密码不一致。"));
-            await _vault.SetMasterPasswordAsync(newBox.Password, changing ? currentBox.Password : null);
+            try { await _vault.SetMasterPasswordAsync(newBox.Password, changing ? currentBox.Password : null); }
+            finally { if (_onVaultChanged is not null) await _onVaultChanged(); }
             _notice.Title = T("Configuration encryption updated", "配置加密已更新");
             _notice.Message = T("All sensitive config files were re-encrypted with your master password.", "所有敏感配置文件已使用新密钥与主密码重新加密。");
             _notice.Severity = InfoBarSeverity.Success;
             _notice.Visibility = Visibility.Visible;
             _notice.IsOpen = true;
-            if (_onVaultChanged is not null) await _onVaultChanged();
             Render(animate: false);
         }
         catch (Exception ex) { ShowOperationError(ex); }
@@ -421,13 +439,13 @@ internal sealed class SettingsPane : UserControl
         if (await _showDialog(dialog) != ContentDialogResult.Primary) return;
         try
         {
-            await _vault.RemoveMasterPasswordAsync(currentBox.Password);
+            try { await _vault.RemoveMasterPasswordAsync(currentBox.Password); }
+            finally { if (_onVaultChanged is not null) await _onVaultChanged(); }
             _notice.Title = T("Master password removed", "已取消主密码");
             _notice.Message = T("Config files were re-encrypted with Windows account (DPAPI) protection.", "配置文件已重新加密并切换为 Windows 账户（DPAPI）保护。");
             _notice.Severity = InfoBarSeverity.Informational;
             _notice.Visibility = Visibility.Visible;
             _notice.IsOpen = true;
-            if (_onVaultChanged is not null) await _onVaultChanged();
             Render(animate: false);
         }
         catch (Exception ex) { ShowOperationError(ex); }
@@ -436,30 +454,35 @@ internal sealed class SettingsPane : UserControl
 
     private async Task PromptClearSecretsAsync()
     {
-        var count = await _credentialStore.CountAsync();
-        if (count == 0)
-        {
-            _notice.Title = T("No saved secrets", "没有已保存的密码或私钥");
-            _notice.Message = T("No passwords, passphrases or imported private keys are currently saved in the vault.", "本地加密保险库中当前没有保存任何密码、口令或私钥内容。");
-            _notice.Severity = InfoBarSeverity.Informational;
-            _notice.Visibility = Visibility.Visible;
-            _notice.IsOpen = true;
-            return;
-        }
-        var dialog = new ContentDialog
-        {
-            Title = T("Clear all saved secrets?", "清除所有已保存密码与私钥？"),
-            Content = T($"Delete saved passwords, passphrases and imported SSH keys for {count} host(s)? Host profiles remain saved and open terminals keep running.",
-                $"删除 {count} 台主机已保存的密码、口令及导入的私钥内容？主机列表将保留，已打开的终端会继续运行。"),
-            PrimaryButtonText = T("Clear secrets", "确认清除"),
-            CloseButtonText = T("Cancel", "取消"),
-            DefaultButton = ContentDialogButton.Close
-        };
-        if (await _showDialog(dialog) != ContentDialogResult.Primary) return;
         try
         {
-            await _credentialStore.ClearAllAsync();
-            if (_onVaultChanged is not null) await _onVaultChanged();
+            var count = await _credentialStore.CountAsync();
+            if (count == 0)
+            {
+                _notice.Title = T("No saved secrets", "没有已保存的密码或私钥");
+                _notice.Message = T("No passwords, passphrases or imported private keys are currently saved in the vault.", "本地加密保险库中当前没有保存任何密码、口令或私钥内容。");
+                _notice.Severity = InfoBarSeverity.Informational;
+                _notice.Visibility = Visibility.Visible;
+                _notice.IsOpen = true;
+                return;
+            }
+            var dialog = new ContentDialog
+            {
+                Title = T("Clear all saved secrets?", "清除所有已保存密码与私钥？"),
+                Content = T($"Delete saved passwords, passphrases and imported SSH keys for {count} host(s)? Host profiles remain saved and open terminals keep running.",
+                    $"删除 {count} 台主机已保存的密码、口令及导入的私钥内容？主机列表将保留，已打开的终端会继续运行。"),
+                PrimaryButtonText = T("Clear secrets", "确认清除"),
+                CloseButtonText = T("Cancel", "取消"),
+                DefaultButton = ContentDialogButton.Close
+            };
+            if (await _showDialog(dialog) != ContentDialogResult.Primary) return;
+            try { await new ProfileRepository(_storage.ConfigDirectory, _vault).ClearSavedCredentialsAsync(); }
+            finally
+            {
+                // A published commit may need forward recovery even when the
+                // initial replace failed. Reload the workspace on either result.
+                if (_onVaultChanged is not null) await _onVaultChanged();
+            }
             _notice.Title = T("Saved secrets cleared", "已清除保存的凭据");
             _notice.Message = T("All saved passwords, passphrases and imported keys were removed from the encrypted vault.", "所有保存的密码、口令和导入的私钥已从加密保险库中删除。");
             _notice.Severity = InfoBarSeverity.Success;
@@ -480,7 +503,7 @@ internal sealed class SettingsPane : UserControl
         description.Children.Add(Description(T($"Version {version}", $"版本 {version}")));
         identity.Children.Add(description);
         _section.Children.Add(identity);
-        _section.Children.Add(Description(T("A native Windows 11 encrypted SSH workspace with terminals, SFTP and Linux system monitoring.", "原生 Windows 11 加密 SSH 工作区，提供多标签终端、SFTP 文件与 Linux 实时监控。")));
+        _section.Children.Add(Description(T("A native Windows 11 encrypted SSH workspace with tabbed terminals, SFTP and Linux system monitoring.", "原生 Windows 11 加密 SSH 工作区，提供多标签终端、SFTP 文件和 Linux 实时监控。")));
         _section.Children.Add(Card(T("Built with", "使用的组件"), "WinUI 3 · Windows App SDK\nSSH.NET · WebView2 · xterm.js"));
         _section.Children.Add(Card(T("Runtime", "运行环境"), $".NET {Environment.Version}\n{System.Runtime.InteropServices.RuntimeInformation.OSDescription}\n{System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture}"));
         var notices = new Button { Content = T("Open third-party notices", "打开第三方许可说明") };
@@ -495,11 +518,56 @@ internal sealed class SettingsPane : UserControl
         foreach (var choice in choices) control.Items.Add(choice);
         control.SelectedIndex = selected;
         AutomationProperties.SetName(control, title);
-        control.SelectionChanged += async (_, _) =>
+        int? pendingIndex = null;
+        var pendingVersion = 0;
+        var commitQueued = false;
+        var detached = false;
+        void QueueChoiceSave()
         {
-            if (control.SelectedIndex >= 0 && !_saving)
-                await SaveAsync(_ => update(control.SelectedIndex), language);
+            if (commitQueued || pendingIndex is null || control.IsDropDownOpen && !detached) return;
+            commitQueued = true;
+            // Native selection must finish and close its popup before SaveAsync
+            // disables the settings surface. Multiple pending changes use the last index.
+            if (!DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, async () =>
+            {
+                try
+                {
+                    while (_saving) await Task.Delay(25);
+                    if (control.IsDropDownOpen && !detached || pendingIndex is not { } index) return;
+                    var version = pendingVersion;
+#if DEBUG
+                    if (_beforeChoiceCommit is not null) await _beforeChoiceCommit(title, index);
+#endif
+                    while (_saving) await Task.Delay(25);
+                    pendingIndex = null;
+                    _pendingChoiceSaves--;
+                    if (_choiceVersions.GetValueOrDefault(title) != version) return;
+                    await SaveAsync(_ => update(index), language);
+                }
+                finally
+                {
+                    commitQueued = false;
+                    QueueChoiceSave();
+                }
+            }))
+            {
+                commitQueued = false;
+                pendingIndex = null;
+                _pendingChoiceSaves--;
+            }
+        }
+        control.SelectionChanged += (_, _) =>
+        {
+            var index = control.SelectedIndex;
+            if (index < 0 || _saving) return;
+            if (pendingIndex is null) _pendingChoiceSaves++;
+            pendingIndex = index;
+            pendingVersion = _choiceVersions[title] = _choiceVersions.GetValueOrDefault(title) + 1;
+            QueueChoiceSave();
         };
+        control.DropDownClosed += (_, _) => QueueChoiceSave();
+        control.Loaded += (_, _) => detached = false;
+        control.Unloaded += (_, _) => { detached = true; QueueChoiceSave(); };
         _section.Children.Add(Card(title, detail, control));
     }
 
@@ -528,6 +596,7 @@ internal sealed class SettingsPane : UserControl
         if (_saving) return;
         _saving = true;
         _navList.IsEnabled = false;
+        _scroll.IsEnabled = false;
         _saveStatusTimer.Stop();
         _saveStatus.Text = T("Saving…", "正在保存…");
         try
@@ -552,7 +621,7 @@ internal sealed class SettingsPane : UserControl
             _saveStatus.Text = T("Not saved", "未保存");
             Render(animate: false);
         }
-        finally { _saving = false; _navList.IsEnabled = true; }
+        finally { _saving = false; _navList.IsEnabled = true; _scroll.IsEnabled = true; }
     }
 
     private void AddFolder(string title, string detail, string path, bool diagnosticLogging = false)
@@ -675,7 +744,7 @@ internal sealed class SettingsPane : UserControl
         if (title == T("Language", "语言")) return "language";
         if (title == T("Minimize or close to tray", "最小化或关闭时收起到托盘")) return "tray";
         if (title == T("Confirm before exiting", "退出前确认")) return "confirm";
-        if (title == T("Font size", "字号") || title == T("Font family", "字体")) return "font";
+        if (title == T("Font size", "字号") || title == T("Interface font", "界面字体")) return "font";
         if (title == T("Blinking cursor", "光标闪烁")) return "cursor";
         if (title == T("Copy on selection", "选中即复制")) return "copy";
         if (title == T("Scrollback lines", "回滚行数")) return "history";
@@ -691,6 +760,89 @@ internal sealed class SettingsPane : UserControl
     }
 
 #if DEBUG
+    internal static async Task VerifySaveAndCredentialErrorsForSmokeAsync(AppStorage storage)
+    {
+        var directory = Path.Combine(storage.RootDirectory, "settings-regression");
+        using var vault = new ConfigVault(directory);
+        var store = new PreferencesStore(directory);
+        var releaseFirstSave = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var saves = 0;
+        var preferences = new AppPreferences { UseSystemTray = false };
+        var settings = new SettingsPane(preferences, storage, vault, new CredentialStore(directory, vault),
+            async next =>
+            {
+                if (++saves == 1) await releaseFirstSave.Task;
+                await store.SaveAsync(next);
+            }, () => { }, _ => throw new InvalidOperationException("Unexpected dialog in settings regression"));
+        var toggles = settings._section.Children.OfType<Border>()
+            .SelectMany(card => ((Grid)card.Child).Children).OfType<ToggleSwitch>().ToArray();
+        if (toggles.Length != 2) throw new InvalidOperationException("Expected both General setting toggles");
+        try
+        {
+            toggles[0].IsOn = true;
+            if (!settings._saving || settings._scroll.IsEnabled || settings._navList.IsEnabled)
+                throw new InvalidOperationException("Settings remain editable while a save is pending");
+        }
+        finally { releaseFirstSave.TrySetResult(); }
+        await settings.WaitForSaveAsync();
+        if (!settings._scroll.IsEnabled || !settings._navList.IsEnabled)
+            throw new InvalidOperationException("Settings did not become editable after saving");
+        toggles[1].IsOn = false;
+        await settings.WaitForSaveAsync();
+        var restored = await store.LoadAsync();
+        if (saves != 2 || !restored.KeepInTray || restored.ConfirmOnExit)
+            throw new InvalidOperationException("Consecutive setting changes did not both persist");
+
+        settings.SelectSection("appearance");
+        var oldChoice = settings._section.Children.OfType<Border>()
+            .SelectMany(card => ((Grid)card.Child).Children).OfType<ComboBox>().Last();
+        oldChoice.SelectedIndex = 1;
+        await settings.WaitForSaveAsync();
+        var oldCommitEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseOldCommit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var replacementCommitted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        settings._beforeChoiceCommit = async (title, index) =>
+        {
+            if (title == T("Interface font", "界面字体") && index == 0)
+            {
+                oldCommitEntered.TrySetResult();
+                await releaseOldCommit.Task;
+            }
+            else if (title == T("Interface font", "界面字体") && index == 1)
+                replacementCommitted.TrySetResult();
+        };
+        try
+        {
+            oldChoice.SelectedIndex = 0;
+            await oldCommitEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            settings.Render(animate: false);
+            var newChoice = settings._section.Children.OfType<Border>()
+                .SelectMany(card => ((Grid)card.Child).Children).OfType<ComboBox>().Last();
+            newChoice.SelectedIndex = 0;
+            newChoice.SelectedIndex = 1;
+            await replacementCommitted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var deadline = DateTime.UtcNow.AddSeconds(5);
+            while ((settings._preferences.GuiFontFamily != "noto-sans-sc" || settings._saving) && DateTime.UtcNow < deadline)
+                await Task.Delay(25);
+            if (settings._preferences.GuiFontFamily != "noto-sans-sc")
+                throw new InvalidOperationException("The replacement font control did not commit while an old choice was delayed");
+        }
+        finally { releaseOldCommit.TrySetResult(); }
+        await settings.WaitForSaveAsync();
+        settings._beforeChoiceCommit = null;
+        if (settings._preferences.GuiFontFamily != "noto-sans-sc" || (await store.LoadAsync()).GuiFontFamily != "noto-sans-sc")
+            throw new InvalidOperationException("An old settings control overwrote a newer font choice after navigation");
+
+        const string corruptContents = "invalid-synthetic-credential-store";
+        var credentialsPath = Path.Combine(directory, "credentials.vault");
+        await File.WriteAllTextAsync(credentialsPath, corruptContents);
+        await settings.PromptClearSecretsAsync();
+        if (!settings._notice.IsOpen || settings._notice.Severity != InfoBarSeverity.Error ||
+            await File.ReadAllTextAsync(credentialsPath) != corruptContents)
+            throw new InvalidOperationException("A corrupt credential store was not reported and preserved");
+        settings._saveStatusTimer.Stop();
+    }
+
     internal async Task SelectSectionForSmokeAsync(string key)
     {
         if (!_sections.TryGetValue(key, out var section)) throw new ArgumentOutOfRangeException(nameof(key));
@@ -726,7 +878,7 @@ internal sealed class SettingsPane : UserControl
         }
     }
 
-    internal async Task VerifySectionsAsync()
+    internal async Task VerifySectionsAsync(Func<string, Task>? verifyGuiFont = null)
     {
         var originalSection = _active;
         var originalPreferences = _preferences;
@@ -748,7 +900,7 @@ internal sealed class SettingsPane : UserControl
         _navList.SelectedItem = _sections["appearance"];
         await Task.Yield();
         UpdateLayout();
-        var theme = Descendants<ComboBox>(_section).Single();
+        var theme = Descendants<ComboBox>(_section).First();
         var target = originalPreferences.Theme == "light" ? 0 : 1;
         theme.SelectedIndex = target;
         await WaitForSaveAsync();
@@ -757,6 +909,78 @@ internal sealed class SettingsPane : UserControl
         theme.SelectedIndex = originalPreferences.Theme switch { "light" => 1, "system" => 2, _ => 0 };
         await WaitForSaveAsync();
 
+        _navList.SelectedItem = _sections["appearance"];
+        await Task.Yield();
+        UpdateLayout();
+        var family = Descendants<ComboBox>(_section).Last();
+        void FontStep(string phase)
+        {
+            if (_storage.Mode != "test" || !Environment.GetCommandLineArgs().Contains("--ui-smoke"))
+                throw new InvalidOperationException("Font popup diagnostics require isolated UI smoke storage");
+            var entry = new
+            {
+                time = DateTimeOffset.Now, phase, index = family.SelectedIndex, item = family.SelectedItem?.ToString(),
+                dropDown = family.IsDropDownOpen, enabled = family.IsEnabled, saving = _saving, pending = _pendingChoiceSaves,
+                preference = _preferences.GuiFontFamily, appPreference = App.Preferences.GuiFontFamily
+            };
+            File.AppendAllText(Path.Combine(App.DataDirectory, "gui-font-popup-events.jsonl"), System.Text.Json.JsonSerializer.Serialize(entry) + "\n");
+        }
+        void OnFontSelectionChanged(object sender, SelectionChangedEventArgs args) => FontStep("SelectionChanged after production handler");
+        void OnFontDropDownClosed(object? sender, object args) => FontStep("DropDownClosed");
+        family.SelectionChanged += OnFontSelectionChanged;
+        family.DropDownClosed += OnFontDropDownClosed;
+        try
+        {
+            foreach (var (index, expected) in new[] { (1, "noto-sans-sc"), (0, "system") })
+            {
+                FontStep("before popup " + expected);
+                var comboPeer = (Microsoft.UI.Xaml.Automation.Peers.ComboBoxAutomationPeer)
+                    Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(family);
+                var expand = (Microsoft.UI.Xaml.Automation.Provider.IExpandCollapseProvider)
+                    comboPeer.GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.ExpandCollapse);
+                expand.Expand();
+                await UntilFontPopupAsync(() => family.IsDropDownOpen && family.ContainerFromIndex(index) is ComboBoxItem, "font option realization");
+                FontStep("popup opened " + expected);
+                // The visual ComboBoxItem peer exposes its content. Selection belongs
+                // to the data peer, which must carry its parent ComboBox identity.
+                if (index == 1)
+                {
+                    var interim = new Microsoft.UI.Xaml.Automation.Peers.ComboBoxItemDataAutomationPeer(family.Items[0], comboPeer);
+                    interim.Select();
+                    FontStep("intermediate native selection before final interface font");
+                }
+                var itemPeer = new Microsoft.UI.Xaml.Automation.Peers.ComboBoxItemDataAutomationPeer(family.Items[index], comboPeer);
+                itemPeer.Select();
+                FontStep("selection provider returned " + expected);
+                if (!family.IsEnabled || _saving)
+                    throw new InvalidOperationException("Saving disabled the font selector before the native selection finished");
+                // UIA selection can leave the popup open until collapse; closing commits
+                // the same native popup path used by pointer/keyboard selection.
+                if (family.IsDropDownOpen) expand.Collapse();
+                await UntilFontPopupAsync(() => !family.IsDropDownOpen, "font popup close");
+                await WaitForSaveAsync();
+                var persisted = await new PreferencesStore(_storage.ConfigDirectory).LoadAsync();
+                FontStep("save finished " + expected + " disk=" + persisted.GuiFontFamily);
+                if (family.SelectedIndex != index || _preferences.GuiFontFamily != expected || persisted.GuiFontFamily != expected ||
+                    _preferences.FontSize != originalPreferences.FontSize)
+                    throw new InvalidOperationException("Native font popup selection did not persist independently of font size: " + expected);
+                if (verifyGuiFont is not null) await verifyGuiFont(expected);
+            }
+            family.SelectedIndex = originalPreferences.GuiFontFamily == "noto-sans-sc" ? 1 : 0;
+            await WaitForSaveAsync();
+        }
+        finally
+        {
+            family.SelectionChanged -= OnFontSelectionChanged;
+            family.DropDownClosed -= OnFontDropDownClosed;
+        }
+
+        static async Task UntilFontPopupAsync(Func<bool> predicate, string phase)
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(5);
+            while (!predicate() && DateTime.UtcNow < deadline) await Task.Delay(25);
+            if (!predicate()) throw new TimeoutException("Native font popup failed: " + phase);
+        }
         _navList.SelectedItem = _sections["terminal"];
         await Task.Yield();
         UpdateLayout();
@@ -773,8 +997,8 @@ internal sealed class SettingsPane : UserControl
     private async Task WaitForSaveAsync()
     {
         var deadline = DateTime.UtcNow.AddSeconds(5);
-        while (_saving && DateTime.UtcNow < deadline) await Task.Delay(25);
-        if (_saving) throw new TimeoutException("Settings save did not complete.");
+        while ((_saving || _pendingChoiceSaves > 0) && DateTime.UtcNow < deadline) await Task.Delay(25);
+        if (_saving || _pendingChoiceSaves > 0) throw new TimeoutException("Settings save did not complete, including queued choices.");
         if (_notice.Severity == InfoBarSeverity.Error) throw new InvalidOperationException(_notice.Message);
     }
 

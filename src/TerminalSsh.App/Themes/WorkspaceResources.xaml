@@ -14,6 +14,21 @@
    <SolidColorBrush x:Key="WorkspaceDividerBrush" Color="#24FFFFFF"/>
    <SolidColorBrush x:Key="WorkspaceSubtleStrokeBrush" Color="#1AFFFFFF"/>
    <SolidColorBrush x:Key="WorkspaceMutedBrush" Color="#9CA8B8"/>
+   <!-- Overview semantics stay distinct without opaque card or button fills. -->
+   <SolidColorBrush x:Key="OverviewHostFillBrush" Color="#284E8CA7"/>
+   <SolidColorBrush x:Key="OverviewHostBorderBrush" Color="#526B9FB5"/>
+   <SolidColorBrush x:Key="OverviewHostForegroundBrush" Color="#A2D0E2"/>
+   <SolidColorBrush x:Key="OverviewAuthFillBrush" Color="#306F70A5"/>
+   <SolidColorBrush x:Key="OverviewAuthBorderBrush" Color="#586F74A7"/>
+   <SolidColorBrush x:Key="OverviewAuthForegroundBrush" Color="#C2C4EA"/>
+   <SolidColorBrush x:Key="OverviewSessionFillBrush" Color="#2C9274A7"/>
+   <SolidColorBrush x:Key="OverviewSessionBorderBrush" Color="#509C83B0"/>
+   <SolidColorBrush x:Key="OverviewSessionForegroundBrush" Color="#D4BFE6"/>
+   <SolidColorBrush x:Key="OverviewNeutralFillBrush" Color="#206F7983"/>
+   <SolidColorBrush x:Key="OverviewNeutralBorderBrush" Color="#387C8792"/>
+   <SolidColorBrush x:Key="OverviewNeutralForegroundBrush" Color="#BCC4CD"/>
+   <SolidColorBrush x:Key="OverviewCardFillBrush" Color="#244F6173"/>
+   <SolidColorBrush x:Key="OverviewCardBorderBrush" Color="#405D7184"/>
    <SolidColorBrush x:Key="WorkspaceAccentBrush" Color="#38BDF8"/>
    <SolidColorBrush x:Key="AccentMintBrush" Color="#34D399"/>
    <SolidColorBrush x:Key="AccentMintSubtleBrush" Color="#2434D399"/>
@@ -72,16 +87,31 @@
    <CornerRadius x:Key="TabViewItemHeaderCornerRadius">8,8,0,0</CornerRadius>
   </ResourceDictionary>
   <ResourceDictionary x:Key="Light">
-   <SolidColorBrush x:Key="WorkspaceSurfaceBrush" Color="#A8FFFFFF"/>
-   <SolidColorBrush x:Key="WorkspaceElevatedBrush" Color="#D8FFFFFF"/>
-   <SolidColorBrush x:Key="WorkspacePanelBrush" Color="#C2F4F8FC"/>
-   <SolidColorBrush x:Key="WorkspaceInspectorBrush" Color="#8CEFF4FA"/>
-   <SolidColorBrush x:Key="WorkspaceCardBrush" Color="#C6FFFFFF"/>
-   <SolidColorBrush x:Key="WorkspaceCardHoverBrush" Color="#EBFFFFFF"/>
-   <SolidColorBrush x:Key="WorkspaceFooterBrush" Color="#B8F6F9FC"/>
-   <SolidColorBrush x:Key="WorkspaceDividerBrush" Color="#1C0F172A"/>
-   <SolidColorBrush x:Key="WorkspaceSubtleStrokeBrush" Color="#140F172A"/>
-   <SolidColorBrush x:Key="WorkspaceMutedBrush" Color="#475569"/>
+   <!-- Thin neutral layers keep Overview, terminals and tools on the same Mica surface. -->
+   <SolidColorBrush x:Key="WorkspaceSurfaceBrush" Color="#18FFFFFF"/>
+   <SolidColorBrush x:Key="WorkspaceElevatedBrush" Color="#28FFFFFF"/>
+   <SolidColorBrush x:Key="WorkspacePanelBrush" Color="#10FFFFFF"/>
+   <SolidColorBrush x:Key="WorkspaceInspectorBrush" Color="#0CFFFFFF"/>
+   <SolidColorBrush x:Key="WorkspaceCardBrush" Color="#30FFFFFF"/>
+   <SolidColorBrush x:Key="WorkspaceCardHoverBrush" Color="#3CFFFFFF"/>
+   <SolidColorBrush x:Key="WorkspaceFooterBrush" Color="#10FFFFFF"/>
+   <SolidColorBrush x:Key="WorkspaceDividerBrush" Color="#16000000"/>
+   <SolidColorBrush x:Key="WorkspaceSubtleStrokeBrush" Color="#10000000"/>
+   <SolidColorBrush x:Key="WorkspaceMutedBrush" Color="#525252"/>
+   <SolidColorBrush x:Key="OverviewHostFillBrush" Color="#1C5187A5"/>
+   <SolidColorBrush x:Key="OverviewHostBorderBrush" Color="#405D8BA5"/>
+   <SolidColorBrush x:Key="OverviewHostForegroundBrush" Color="#2B617B"/>
+   <SolidColorBrush x:Key="OverviewAuthFillBrush" Color="#1E7473A8"/>
+   <SolidColorBrush x:Key="OverviewAuthBorderBrush" Color="#407473A8"/>
+   <SolidColorBrush x:Key="OverviewAuthForegroundBrush" Color="#51517E"/>
+   <SolidColorBrush x:Key="OverviewSessionFillBrush" Color="#1C9173A4"/>
+   <SolidColorBrush x:Key="OverviewSessionBorderBrush" Color="#409173A4"/>
+   <SolidColorBrush x:Key="OverviewSessionForegroundBrush" Color="#6B507D"/>
+   <SolidColorBrush x:Key="OverviewNeutralFillBrush" Color="#10515A62"/>
+   <SolidColorBrush x:Key="OverviewNeutralBorderBrush" Color="#28515A62"/>
+   <SolidColorBrush x:Key="OverviewNeutralForegroundBrush" Color="#515961"/>
+   <SolidColorBrush x:Key="OverviewCardFillBrush" Color="#0A526C7F"/>
+   <SolidColorBrush x:Key="OverviewCardBorderBrush" Color="#24566C7C"/>
    <SolidColorBrush x:Key="WorkspaceAccentBrush" Color="#0284C7"/>
    <SolidColorBrush x:Key="AccentMintBrush" Color="#059669"/>
    <SolidColorBrush x:Key="AccentMintSubtleBrush" Color="#1C059669"/>
@@ -101,7 +131,8 @@
    <SolidColorBrush x:Key="AmberAccentBrush" Color="#B45309"/>
    <SolidColorBrush x:Key="AmberSubtleBrush" Color="#1CD97706"/>
    <SolidColorBrush x:Key="AmberBorderBrush" Color="#4AD97706"/>
-   <SolidColorBrush x:Key="TerminalSurfaceBrush" Color="#FAFBFD"/>
+   <!-- A neutral translucent layer continues the window's Mica through WebView2. -->
+   <SolidColorBrush x:Key="TerminalSurfaceBrush" Color="#80FFFFFF"/>
    <SolidColorBrush x:Key="StatusConnectedBrush" Color="#059669"/>
    <SolidColorBrush x:Key="StatusConnectedFillBrush" Color="#1D059669"/>
    <SolidColorBrush x:Key="StatusConnectingBrush" Color="#B45309"/>
@@ -124,14 +155,14 @@
    <SolidColorBrush x:Key="ToggleButtonForegroundCheckedPressed" Color="#0369A1"/>
    <SolidColorBrush x:Key="TabViewBackground" Color="Transparent"/>
    <SolidColorBrush x:Key="TabViewItemHeaderBackground" Color="Transparent"/>
-   <SolidColorBrush x:Key="TabViewItemHeaderBackgroundSelected" Color="#D8FFFFFF"/>
-   <SolidColorBrush x:Key="TabViewItemHeaderBackgroundPointerOver" Color="#14000000"/>
-   <SolidColorBrush x:Key="TabViewItemHeaderBackgroundPressed" Color="#0C000000"/>
-   <SolidColorBrush x:Key="TabViewItemHeaderForeground" Color="#475569"/>
-   <SolidColorBrush x:Key="TabViewItemHeaderForegroundSelected" Color="#0F172A"/>
-   <SolidColorBrush x:Key="TabViewItemHeaderForegroundPointerOver" Color="#1E293B"/>
-   <SolidColorBrush x:Key="TabViewItemSeparator" Color="#1C0F172A"/>
-   <SolidColorBrush x:Key="TabViewBorderBrush" Color="#1C0F172A"/>
+   <SolidColorBrush x:Key="TabViewItemHeaderBackgroundSelected" Color="#28FFFFFF"/>
+   <SolidColorBrush x:Key="TabViewItemHeaderBackgroundPointerOver" Color="#08000000"/>
+   <SolidColorBrush x:Key="TabViewItemHeaderBackgroundPressed" Color="#10000000"/>
+   <SolidColorBrush x:Key="TabViewItemHeaderForeground" Color="#525252"/>
+   <SolidColorBrush x:Key="TabViewItemHeaderForegroundSelected" Color="#252525"/>
+   <SolidColorBrush x:Key="TabViewItemHeaderForegroundPointerOver" Color="#363636"/>
+   <SolidColorBrush x:Key="TabViewItemSeparator" Color="#16000000"/>
+   <SolidColorBrush x:Key="TabViewBorderBrush" Color="#16000000"/>
    <x:Double x:Key="TabViewItemMinWidth">148</x:Double>
    <x:Double x:Key="TabViewItemMaxWidth">240</x:Double>
    <CornerRadius x:Key="TabViewItemHeaderCornerRadius">8,8,0,0</CornerRadius>
@@ -147,6 +178,20 @@
    <SolidColorBrush x:Key="WorkspaceDividerBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
    <SolidColorBrush x:Key="WorkspaceSubtleStrokeBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
    <SolidColorBrush x:Key="WorkspaceMutedBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
+   <SolidColorBrush x:Key="OverviewHostFillBrush" Color="{ThemeResource SystemColorWindowColor}"/>
+   <SolidColorBrush x:Key="OverviewHostBorderBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
+   <SolidColorBrush x:Key="OverviewHostForegroundBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
+   <SolidColorBrush x:Key="OverviewAuthFillBrush" Color="{ThemeResource SystemColorWindowColor}"/>
+   <SolidColorBrush x:Key="OverviewAuthBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
+   <SolidColorBrush x:Key="OverviewAuthForegroundBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
+   <SolidColorBrush x:Key="OverviewSessionFillBrush" Color="{ThemeResource SystemColorWindowColor}"/>
+   <SolidColorBrush x:Key="OverviewSessionBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
+   <SolidColorBrush x:Key="OverviewSessionForegroundBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
+   <SolidColorBrush x:Key="OverviewNeutralFillBrush" Color="{ThemeResource SystemColorWindowColor}"/>
+   <SolidColorBrush x:Key="OverviewNeutralBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
+   <SolidColorBrush x:Key="OverviewNeutralForegroundBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
+   <SolidColorBrush x:Key="OverviewCardFillBrush" Color="{ThemeResource SystemColorWindowColor}"/>
+   <SolidColorBrush x:Key="OverviewCardBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
    <SolidColorBrush x:Key="WorkspaceAccentBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
    <SolidColorBrush x:Key="AccentMintBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
    <SolidColorBrush x:Key="AccentMintSubtleBrush" Color="{ThemeResource SystemColorWindowColor}"/>

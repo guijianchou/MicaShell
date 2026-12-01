@@ -14,6 +14,7 @@ public sealed class AppPreferencesTests : IDisposable
         var preferences = await new PreferencesStore(_directory).LoadAsync();
         Assert.Equal(new AppPreferences(), preferences);
         Assert.Equal("en-US", preferences.Language);
+        Assert.Equal("system", preferences.GuiFontFamily);
         Assert.True(preferences.RememberWindowSize);
         Assert.False(preferences.KeepInTray);
         Assert.False(preferences.EnableDiagnosticLogging);
@@ -47,6 +48,7 @@ public sealed class AppPreferencesTests : IDisposable
     [InlineData("{\"Language\":\"fr-FR\"}")]
     [InlineData("null")]
     [InlineData("{\"FontSize\":0}")]
+    [InlineData("{\"GuiFontFamily\":\"arbitrary font\"}")]
     public async Task InvalidExistingPreferencesCannotBeOverwritten(string content)
     {
         Directory.CreateDirectory(_directory);
@@ -75,6 +77,7 @@ public sealed class AppPreferencesTests : IDisposable
         var invalid = new[]
         {
             defaults with { Language = "fr-FR" }, defaults with { Theme = "auto" },
+            defaults with { GuiFontFamily = "" }, defaults with { GuiFontFamily = null! },
             defaults with { CloseBehavior = "hide" }, defaults with { FontSize = 9 },
             defaults with { FontSize = 27 }, defaults with { ScrollbackLines = 999 },
             defaults with { ScrollbackLines = 100001 }, defaults with { WindowWidth = 799 },
@@ -102,6 +105,54 @@ public sealed class AppPreferencesTests : IDisposable
     }
 
     public void Dispose() { if (Directory.Exists(_directory)) Directory.Delete(_directory, recursive: true); }
+
+    [Fact]
+    public async Task LegacyPreferencesKeepDefaultInterfaceFontWithoutRewritingFile()
+    {
+        Directory.CreateDirectory(_directory);
+        var path = Path.Combine(_directory, "preferences.json");
+        const string legacy = "{\"FontSize\":18,\"Theme\":\"light\"}";
+        await File.WriteAllTextAsync(path, legacy);
+        var saved = await new PreferencesStore(_directory).LoadAsync();
+        Assert.Equal("system", saved.GuiFontFamily);
+        Assert.Equal(18, saved.FontSize);
+        Assert.Equal(legacy, await File.ReadAllTextAsync(path));
+    }
+
+    [Theory]
+    [InlineData("system")]
+    [InlineData("noto-sans-sc")]
+    public async Task InterfaceFontChoicesPersistWithoutChangingSshFontSize(string family)
+    {
+        var store = new PreferencesStore(_directory);
+        var preferences = new AppPreferences { GuiFontFamily = family, FontSize = 19 };
+        await store.SaveAsync(preferences);
+        var loaded = await store.LoadAsync();
+        Assert.Equal(family, loaded.GuiFontFamily);
+        Assert.Equal(19, loaded.FontSize);
+    }
+
+    [Theory]
+    [InlineData("consolas")]
+    [InlineData("noto-sans-sc")]
+    [InlineData("obsolete-custom-value")]
+    public async Task ObsoleteTerminalFontChoiceIsIgnoredAndRemovedOnNextSave(string oldChoice)
+    {
+        Directory.CreateDirectory(_directory);
+        var path = Path.Combine(_directory, "preferences.json");
+        var legacy = JsonSerializer.Serialize(new { TerminalFontFamily = oldChoice, FontSize = 18, Theme = "light" });
+        await File.WriteAllTextAsync(path, legacy);
+        var store = new PreferencesStore(_directory);
+        var preferences = await store.LoadAsync();
+        Assert.Equal("system", preferences.GuiFontFamily);
+        Assert.Equal(18, preferences.FontSize);
+        Assert.Equal(legacy, await File.ReadAllTextAsync(path));
+        await store.SaveAsync(preferences with { GuiFontFamily = "noto-sans-sc" });
+        using var saved = JsonDocument.Parse(await File.ReadAllTextAsync(path));
+        Assert.False(saved.RootElement.TryGetProperty("TerminalFontFamily", out _));
+        Assert.Equal("noto-sans-sc", saved.RootElement.GetProperty("GuiFontFamily").GetString());
+        Assert.Equal(18, saved.RootElement.GetProperty("FontSize").GetInt32());
+    }
 
     [Theory]
     [InlineData(true, "exit", true)]

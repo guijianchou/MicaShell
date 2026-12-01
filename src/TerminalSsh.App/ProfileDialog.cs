@@ -17,7 +17,7 @@ internal sealed class ProfileDialog : ContentDialog
     private readonly ComboBox _auth = new() { Header = L.Text("Authentication", "身份验证"), HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly ToggleSwitch _savePassword = new() { Header = L.Text("Save password in encrypted config", "加密保存密码到本地保险库"), OnContent = L.Text("Saved", "保存"), OffContent = L.Text("Ask each time", "每次连接输入") };
     private readonly PasswordBox _passwordBox = new() { Header = L.Text("SSH password", "SSH 密码"), Visibility = Visibility.Collapsed };
-    private readonly TextBox _key = new() { Header = L.Text("Private key file path", "私钥文件路径"), PlaceholderText = L.Text("Select an OpenSSH / PEM private key", "选择 OpenSSH / PEM 私钥文件"), HorizontalAlignment = HorizontalAlignment.Stretch };
+    private readonly TextBox _key = new() { Name = "ProfileKeyPath", Header = L.Text("Private key file path", "私钥文件路径"), PlaceholderText = L.Text("Select an OpenSSH / PEM private key", "选择 OpenSSH / PEM 私钥文件"), HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly TextBlock _importedKeyStatus = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
     private readonly Button _clearImportedKey = new() { Content = L.Text("Remove", "移除"), Visibility = Visibility.Collapsed };
     private readonly ToggleSwitch _savePassphrase = new() { Header = L.Text("Save key passphrase in encrypted config", "加密保存私钥口令"), OnContent = L.Text("Saved", "保存"), OffContent = L.Text("Ask each time", "每次连接输入") };
@@ -33,16 +33,20 @@ internal sealed class ProfileDialog : ContentDialog
     private readonly SavedCredential? _existingSecret;
     private string _importedKeyContent = "";
     private bool _hasImportedKey;
+    private bool _updatingKeySource;
+    private readonly Func<Task<string?>>? _chooseKeyPath;
 
     public ConnectionProfile? Profile { get; private set; }
     public SavedCredential? SecretToSave { get; private set; }
     public bool ClearSavedSecret { get; private set; }
 
     public ProfileDialog(nint hwnd, ConnectionProfile? existing = null, AppPreferences? defaults = null,
-        SavedCredential? existingSecret = null, VaultProtectionMode protectionMode = VaultProtectionMode.Dpapi)
+        SavedCredential? existingSecret = null, VaultProtectionMode protectionMode = VaultProtectionMode.Dpapi,
+        Func<Task<string?>>? chooseKeyPath = null)
     {
         _hwnd = hwnd;
         _existingSecret = existingSecret;
+        _chooseKeyPath = chooseKeyPath;
         _id = existing?.Id ?? Guid.NewGuid().ToString("N");
         Title = existing is null ? L.Text("New SSH connection", "新建 SSH 连接") : L.Text("Edit SSH connection", "编辑 SSH 连接");
         PrimaryButtonText = L.Text("Save connection", "保存连接");
@@ -59,9 +63,9 @@ internal sealed class ProfileDialog : ContentDialog
         var keyPanel = new StackPanel { Spacing = 10, Visibility = Visibility.Collapsed };
         keyPanel.Children.Add(_key);
         var keyActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        var browse = new Button { Content = L.Text("Browse key file…", "选择私钥路径…") };
+        var browse = new Button { Name = "ProfileBrowseKey", Content = L.Text("Browse key file…", "选择私钥路径…") };
         browse.Click += BrowseKey_Click;
-        var importKey = new Button { Content = L.Text("Import & encrypt key…", "导入并加密保存私钥…") };
+        var importKey = new Button { Name = "ProfileImportKey", Content = L.Text("Import & encrypt key…", "导入并加密保存私钥…") };
         importKey.Click += ImportKey_Click;
         keyActions.Children.Add(browse);
         keyActions.Children.Add(importKey);
@@ -88,6 +92,10 @@ internal sealed class ProfileDialog : ContentDialog
         _savePassphrase.Toggled += (_, _) => _passphraseBox.Visibility = _savePassphrase.IsOn ? Visibility.Visible : Visibility.Collapsed;
         _auth.SelectedIndex = 0;
         _tmux.Toggled += (_, _) => _tmuxName.IsEnabled = _tmux.IsOn;
+        _key.TextChanged += (_, _) =>
+        {
+            if (!_updatingKeySource && !string.IsNullOrWhiteSpace(_key.Text) && _hasImportedKey) UseFileKey(_key.Text);
+        };
 
         var vaultNote = new TextBlock
         {
@@ -135,6 +143,7 @@ internal sealed class ProfileDialog : ContentDialog
             var hasSavedPassphrase = !string.IsNullOrEmpty(existingSecret?.KeyPassphrase);
             _hasImportedKey = !string.IsNullOrEmpty(existingSecret?.PrivateKeyContent) || existing.HasVaultPrivateKey;
             _importedKeyContent = existingSecret?.PrivateKeyContent ?? "";
+            if (!string.IsNullOrEmpty(_importedKeyContent)) UseImportedKey(_importedKeyContent);
 
             _savePassword.IsOn = hasSavedPassword;
             _passwordBox.PlaceholderText = hasSavedPassword
@@ -177,15 +186,63 @@ internal sealed class ProfileDialog : ContentDialog
         }
     }
 
+#if DEBUG
+    // Dialog content can contain other controls with a "CloseButton" template
+    // part. Resolve commands in this dialog's template namescope for UI smoke.
+    internal Button? GetCommandButtonForSmoke(string name) => GetTemplateChild(name) as Button;
+    internal object InspectKeySourceForSmoke() => new
+    {
+        authentication = _auth.SelectedIndex == 1 ? "PrivateKey" : "Password",
+        pathPresent = !string.IsNullOrWhiteSpace(_key.Text),
+        hasImportedKey = _hasImportedKey,
+        importedContentPresent = !string.IsNullOrEmpty(_importedKeyContent),
+        savePassphrase = _savePassphrase.IsOn,
+        passphraseInputPresent = !string.IsNullOrEmpty(_passphraseBox.Password),
+        existingPassphrasePresent = !string.IsNullOrEmpty(_existingSecret?.KeyPassphrase)
+    };
+#endif
+
+    private void UseFileKey(string path)
+    {
+        _updatingKeySource = true;
+        try
+        {
+            _importedKeyContent = "";
+            _hasImportedKey = false;
+            _key.Text = path;
+            UpdateImportedKeyUi();
+        }
+        finally { _updatingKeySource = false; }
+    }
+
+    private void UseImportedKey(string content)
+    {
+        _updatingKeySource = true;
+        try
+        {
+            _importedKeyContent = content;
+            _hasImportedKey = true;
+            _key.Text = "";
+            UpdateImportedKeyUi();
+        }
+        finally { _updatingKeySource = false; }
+    }
+
+    private async Task<string?> ChooseKeyPathAsync()
+    {
+        if (_chooseKeyPath is not null) return await _chooseKeyPath();
+        var picker = new FileOpenPicker();
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, _hwnd);
+        picker.FileTypeFilter.Add("*");
+        return (await picker.PickSingleFileAsync())?.Path;
+    }
+
     private async void BrowseKey_Click(object sender, RoutedEventArgs e)
     {
         try
         {
-            var picker = new FileOpenPicker();
-            WinRT.Interop.InitializeWithWindow.Initialize(picker, _hwnd);
-            picker.FileTypeFilter.Add("*");
-            var file = await picker.PickSingleFileAsync();
-            if (file is not null) _key.Text = file.Path;
+            var path = await ChooseKeyPathAsync();
+            if (path is not null) UseFileKey(path);
         }
         catch (Exception ex) { _error.Message = ex.Message; _error.IsOpen = true; }
     }
@@ -194,30 +251,24 @@ internal sealed class ProfileDialog : ContentDialog
     {
         try
         {
-            var picker = new FileOpenPicker();
-            WinRT.Interop.InitializeWithWindow.Initialize(picker, _hwnd);
-            picker.FileTypeFilter.Add("*");
-            var file = await picker.PickSingleFileAsync();
-            if (file is null) return;
-            var info = new FileInfo(file.Path);
+            var path = await ChooseKeyPathAsync();
+            if (path is null) return;
+            var info = new FileInfo(path);
             if (!info.Exists || info.Length == 0 || info.Length > MaxPrivateKeyBytes)
             {
                 _error.Message = L.Text("Choose a valid OpenSSH or PEM private key file (under 256 KB).", "请选择有效的 OpenSSH / PEM 私钥文件（小于 256 KB）。");
                 _error.IsOpen = true;
                 return;
             }
-            var content = await File.ReadAllTextAsync(file.Path);
+            var content = await File.ReadAllTextAsync(path);
             if (!content.Contains("PRIVATE KEY", StringComparison.Ordinal))
             {
                 _error.Message = L.Text("The selected file does not appear to be an OpenSSH or PEM private key.", "所选文件看起来不是有效的 OpenSSH / PEM 私钥。");
                 _error.IsOpen = true;
                 return;
             }
-            _importedKeyContent = content;
-            _hasImportedKey = true;
-            _key.Text = "";
+            UseImportedKey(content);
             _error.IsOpen = false;
-            UpdateImportedKeyUi();
         }
         catch (Exception ex) { _error.Message = ex.Message; _error.IsOpen = true; }
     }
@@ -225,6 +276,9 @@ internal sealed class ProfileDialog : ContentDialog
     private void OnSave(ContentDialog sender, ContentDialogButtonClickEventArgs args)
     {
         var authKind = _auth.SelectedIndex == 1 ? AuthenticationKind.PrivateKey : AuthenticationKind.Password;
+        // TextChanged can still be queued when Save is invoked. Resolve from the
+        // latest visible source as well, so a typed path cannot save the old key.
+        if (authKind == AuthenticationKind.PrivateKey && !string.IsNullOrWhiteSpace(_key.Text)) UseFileKey(_key.Text);
         var effectivePassword = "";
         var effectivePassphrase = "";
         var effectiveKeyContent = "";

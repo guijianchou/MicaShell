@@ -15,6 +15,7 @@ public sealed class SshSession : IAsyncDisposable
     private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
     private readonly SemaphoreSlim _writeGate = new(1, 1);
     private readonly object _stateLock = new();
+    private readonly object _resizeLock = new();
     private CancellationTokenSource? _lifetime;
     private Task? _run;
     private TaskCompletionSource? _initialConnection;
@@ -22,11 +23,18 @@ public sealed class SshSession : IAsyncDisposable
     private int _generation;
     private int _state;
     private int _disposed;
+    private Exception? _lastFailure;
     private uint _columns = 120, _rows = 32;
 
     public event Action<ReadOnlyMemory<byte>>? OutputReceived;
+    public event Action? OutputResetRequested;
+    public Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask>? OutputConsumer { get; set; }
     public event Action<SessionState, string>? StateChanged;
     public SessionState State => (SessionState)Volatile.Read(ref _state);
+    public Exception? LastFailure => Volatile.Read(ref _lastFailure);
+
+    public static bool NeedsAuthenticationUpdate(Exception failure) => failure is
+        SshAuthenticationException or SshPassPhraseNullOrEmptyException or SshCredentialException;
 
     public SshSession(ConnectionProfile profile, Credentials credentials, KnownHostsStore knownHosts,
         Func<HostKeyChallenge, Task<HostKeyDecision>> confirmHostKey)
@@ -79,6 +87,9 @@ public sealed class SshSession : IAsyncDisposable
             {
                 ct.ThrowIfCancellationRequested();
                 ISshTransport? transport = null;
+                using var attempt = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                Task? pump = null;
+                Task? bootstrap = null;
                 var connectedAt = 0L;
                 Exception? failure = null;
                 try
@@ -87,25 +98,55 @@ public sealed class SshSession : IAsyncDisposable
                         retries == 0 ? CoreText.Get("Establishing a secure connection…", "正在建立安全连接…") : CoreText.Get($"Reconnecting ({retries}/{_profile.ReconnectAttempts})…", $"正在重连（{retries}/{_profile.ReconnectAttempts}）…"));
                     transport = _factory(_profile, _credentials, _hostKeys.VerifyAsync);
                     Volatile.Write(ref _transport, transport);
-                    await transport.ConnectAsync(Volatile.Read(ref _columns), Volatile.Read(ref _rows), ct).ConfigureAwait(false);
+                    await transport.ConnectAsync(Volatile.Read(ref _columns), Volatile.Read(ref _rows), attempt.Token).ConfigureAwait(false);
                     ct.ThrowIfCancellationRequested();
                     if (generation != Volatile.Read(ref _generation)) return;
+                    // Reset before any output, then drain immediately: a large login
+                    // banner must not block SSH window updates needed by tmux startup.
+                    OutputResetRequested?.Invoke();
+                    pump = transport.PumpAsync(async (bytes, token) =>
+                    {
+                        if (generation == Volatile.Read(ref _generation) && !token.IsCancellationRequested)
+                        {
+                            if (OutputConsumer is { } consumer) await consumer(bytes, token).ConfigureAwait(false);
+                            if (OutputReceived is { } observer) observer(bytes.ToArray());
+                        }
+                    }, attempt.Token);
                     if (_profile.UseTmux)
                     {
                         // Validate restricts the session name to a shell-safe identifier.
                         var notice = CoreText.Get("tmux is not installed. This remote shell cannot survive disconnects.", "未安装 tmux，会话无法跨断线保留。");
                         var command = $"if command -v tmux >/dev/null 2>&1; then tmux new-session -A -s '{_profile.TmuxSession}'; else printf '\\r\\n[MicaShell] {notice}\\r\\n'; fi\r";
-                        await transport.WriteAsync(Encoding.UTF8.GetBytes(command), ct).ConfigureAwait(false);
+                        // ShellStream.FlushAsync can synchronously wait on the SSH
+                        // receive window. Keep observing the pump while it runs.
+                        bootstrap = Task.Run(() => transport.WriteAsync(Encoding.UTF8.GetBytes(command), attempt.Token), CancellationToken.None);
+                        if (await Task.WhenAny(pump, bootstrap).ConfigureAwait(false) == pump)
+                        {
+                            await pump.ConfigureAwait(false);
+                            SetState(generation, SessionState.Disconnected, CoreText.Get("The remote shell has exited.", "远端终端已结束。"));
+                            initial.TrySetResult();
+                            return;
+                        }
+                        await bootstrap.ConfigureAwait(false);
                     }
                     ct.ThrowIfCancellationRequested();
-                    connectedAt = Stopwatch.GetTimestamp();
-                    SetState(generation, SessionState.Connected, CoreText.Get($"Connected · keepalive {_profile.KeepAliveSeconds}s", $"已连接 · 保活 {_profile.KeepAliveSeconds} 秒"));
-                    initial.TrySetResult();
-                    await transport.PumpAsync(bytes =>
+                    if (pump.IsCompleted)
                     {
-                        if (generation == Volatile.Read(ref _generation) && !ct.IsCancellationRequested)
-                            NotifyOutput(bytes);
-                    }, ct).ConfigureAwait(false);
+                        await pump.ConfigureAwait(false);
+                        SetState(generation, SessionState.Disconnected, CoreText.Get("The remote shell has exited.", "远端终端已结束。"));
+                        initial.TrySetResult();
+                        return;
+                    }
+                    connectedAt = Stopwatch.GetTimestamp();
+                    Volatile.Write(ref _lastFailure, null);
+                    lock (_resizeLock)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        transport.Resize(Volatile.Read(ref _columns), Volatile.Read(ref _rows));
+                        SetState(generation, SessionState.Connected, CoreText.Get($"Connected · keepalive {_profile.KeepAliveSeconds}s", $"已连接 · 保活 {_profile.KeepAliveSeconds} 秒"));
+                    }
+                    initial.TrySetResult();
+                    await pump.ConfigureAwait(false);
                     SetState(generation, SessionState.Disconnected, CoreText.Get("The remote shell has exited.", "远端终端已结束。"));
                     return;
                 }
@@ -115,9 +156,14 @@ public sealed class SshSession : IAsyncDisposable
                 }
                 finally
                 {
+                    await attempt.CancelAsync().ConfigureAwait(false);
                     Interlocked.CompareExchange(ref _transport, null, transport);
                     if (transport is not null)
                         await transport.DisposeAsync().ConfigureAwait(false);
+                    // Observe both tasks after cancellation/disposal unblocks their
+                    // waits; preserve the original failure from the active path.
+                    if (bootstrap is not null) try { await bootstrap.ConfigureAwait(false); } catch (Exception) { }
+                    if (pump is not null) try { await pump.ConfigureAwait(false); } catch (Exception) { }
                 }
 
                 ct.ThrowIfCancellationRequested();
@@ -125,6 +171,7 @@ public sealed class SshSession : IAsyncDisposable
                 if (!_profile.AutoReconnect || !RetryPolicy.IsTransient(failure!) || retries >= _profile.ReconnectAttempts)
                 {
                     var message = RetryPolicy.Describe(failure!);
+                    Volatile.Write(ref _lastFailure, failure);
                     SetState(generation, SessionState.Faulted, message);
                     initial.TrySetException(new SshSessionException(message, failure!));
                     return;
@@ -143,6 +190,7 @@ public sealed class SshSession : IAsyncDisposable
         }
         catch (Exception ex)
         {
+            Volatile.Write(ref _lastFailure, ex);
             var message = RetryPolicy.Describe(ex);
             SetState(generation, SessionState.Faulted, message);
             initial.TrySetException(new SshSessionException(message, ex));
@@ -170,16 +218,20 @@ public sealed class SshSession : IAsyncDisposable
 
     public void Resize(uint columns, uint rows)
     {
-        Volatile.Write(ref _columns, Math.Clamp(columns, 2u, 1000u));
-        Volatile.Write(ref _rows, Math.Clamp(rows, 1u, 1000u));
+        lock (_resizeLock)
+        {
+            Volatile.Write(ref _columns, Math.Clamp(columns, 2u, 1000u));
+            Volatile.Write(ref _rows, Math.Clamp(rows, 1u, 1000u));
+        }
         var expected = Volatile.Read(ref _transport);
         if (State == SessionState.Connected && expected is not null)
             _ = Task.Run(() =>
             {
                 try
                 {
-                    if (ReferenceEquals(expected, Volatile.Read(ref _transport)))
-                        expected.Resize(Volatile.Read(ref _columns), Volatile.Read(ref _rows));
+                    lock (_resizeLock)
+                        if (ReferenceEquals(expected, Volatile.Read(ref _transport)) && State == SessionState.Connected)
+                            expected.Resize(Volatile.Read(ref _columns), Volatile.Read(ref _rows));
                 }
                 catch (ObjectDisposedException) { }
                 catch (SshException) { }
@@ -211,6 +263,8 @@ public sealed class SshSession : IAsyncDisposable
         await DisconnectAsync().ConfigureAwait(false);
         _credentials = new("", "");
         OutputReceived = null;
+        OutputResetRequested = null;
+        OutputConsumer = null;
         StateChanged = null;
     }
 
@@ -229,10 +283,10 @@ public sealed class SshSession : IAsyncDisposable
         lock (_stateLock) return ++_generation;
     }
 
-    private void NotifyOutput(ReadOnlyMemory<byte> bytes) => OutputReceived?.Invoke(bytes);
 }
 
 public sealed class SshSessionException(string message, Exception innerException) : Exception(message, innerException);
+public sealed class SshCredentialException(string message, Exception innerException) : Exception(message, innerException);
 
 internal static class RetryPolicy
 {
@@ -243,6 +297,8 @@ internal static class RetryPolicy
     {
         HostKeyRejectedException => ex.Message,
         SshAuthenticationException => CoreText.Get("Authentication failed. Check your username, password or private key.", "身份验证失败。请检查用户名、密码或私钥。"),
+        SshCredentialException => CoreText.Get("Could not read or unlock the private key. Check its source and passphrase.", "无法读取或解锁私钥，请检查私钥来源与口令。"),
+        TerminalOutputException => CoreText.Get("The terminal renderer stopped accepting output. Close this tab and open a new connection.", "终端渲染器已停止接收输出，请关闭此标签后重新连接。"),
         FileNotFoundException or DirectoryNotFoundException => CoreText.Get("The private key file was not found.", "找不到私钥文件。"),
         UnauthorizedAccessException => CoreText.Get("Cannot read the private key or local configuration. Check file permissions.", "无法读取私钥或本地配置，请检查文件权限。"),
         SshPassPhraseNullOrEmptyException => CoreText.Get("This private key requires a passphrase.", "此私钥需要口令。"),

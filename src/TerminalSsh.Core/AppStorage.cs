@@ -153,6 +153,14 @@ public sealed record AppStorage
     private async Task<bool> TryMigrateModernProfileConfigAsync(string legacyConfigDirectory)
     {
         if (!Directory.Exists(legacyConfigDirectory)) return false;
+        // A prepared vault generation may already have replaced some live files.
+        // Copying only the live files would discard the material needed to recover it.
+        // Leave the source and destination untouched until its owner finishes recovery.
+        if (Directory.Exists(Path.Combine(legacyConfigDirectory, ".vault-rotation")) ||
+            Directory.Exists(Path.Combine(legacyConfigDirectory, ConfigVault.PendingProfileTransactionName)))
+            throw new InvalidDataException(CoreText.Get(
+                "The previous workspace has an unfinished configuration update. Open it and complete recovery before migrating. No files were migrated or replaced.",
+                "旧工作区存在未完成的配置更新，请先打开旧工作区完成恢复后再迁移。未迁移或替换任何文件。"));
         var fileNames = new[] { "vault-key.json", "connections.json", "known-hosts.json", "credentials.vault", "preferences.json" };
         var payloads = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         foreach (var name in fileNames)

@@ -5,6 +5,9 @@ public sealed record AppPreferences
 {
     public string Language { get; init; } = "en-US";
     public string Theme { get; init; } = "dark";
+    // Earlier TerminalFontFamily JSON is intentionally ignored as an obsolete field.
+    // Interface typography is independent of the SSH terminal's monospace renderer.
+    public string GuiFontFamily { get; init; } = "system";
     public int FontSize { get; init; } = 14;
     public int ScrollbackLines { get; init; } = 10000;
     public bool CursorBlink { get; init; } = true;
@@ -30,6 +33,8 @@ public sealed record AppPreferences
             return CoreText.Get("Choose English or Simplified Chinese.", "请选择英语或简体中文。");
         if (Theme is not ("dark" or "light" or "system"))
             return CoreText.Get("Choose the dark, light or system theme.", "请选择深色、浅色或跟随系统主题。");
+        if (GuiFontFamily is not ("system" or "noto-sans-sc"))
+            return CoreText.Get("Choose System Default or Noto Sans SC for the interface font.", "界面字体请选择系统默认或 Noto Sans SC。");
         if (FontSize is < 10 or > 26)
             return CoreText.Get("Font size must be between 10 and 26.", "字号必须在 10–26 之间。");
         if (ScrollbackLines is < 1000 or > 100000)

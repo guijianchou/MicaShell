@@ -1,10 +1,56 @@
 using System.Globalization;
+using System.Text;
 using Renci.SshNet;
 using Renci.SshNet.Common;
+using Renci.SshNet.Sftp;
 
 namespace TerminalSsh.Core;
 
-public sealed record RemoteFileEntry(string Name, string FullPath, bool IsDirectory, long Size, DateTime LastWriteTime);
+public enum RemoteLinkTargetKind { None, Directory, File, Missing, PermissionDenied, Unsupported }
+
+public sealed record RemoteFileEntry(string Name, string FullPath, bool IsDirectory, long Size, DateTime LastWriteTime)
+{
+    public bool IsSymbolicLink { get; init; }
+    public bool IsRegularFile { get; init; }
+    public RemoteLinkTargetKind LinkTargetKind { get; init; }
+    public bool CanDownload => IsRegularFile && (!IsSymbolicLink || LinkTargetKind == RemoteLinkTargetKind.File);
+}
+
+/// <summary>Exact upload staging paths retained by an owning terminal across workspace replacements.</summary>
+public sealed class RemoteUploadCleanupLedger
+{
+    private readonly object _sync = new();
+    private readonly Dictionary<Scope, HashSet<string>> _paths = [];
+    private readonly record struct Scope(string Host, int Port, string Username, string Fingerprint);
+    private static Scope For(ConnectionProfile profile, string fingerprint) =>
+        new(profile.Host.ToUpperInvariant(), profile.Port, profile.Username, fingerprint);
+
+    internal void Add(ConnectionProfile profile, string fingerprint, string path)
+    {
+        lock (_sync)
+        {
+            var scope = For(profile, fingerprint);
+            if (!_paths.TryGetValue(scope, out var paths)) _paths[scope] = paths = new(StringComparer.Ordinal);
+            paths.Add(path);
+        }
+    }
+
+    internal string[] Snapshot(ConnectionProfile profile, string fingerprint)
+    {
+        lock (_sync) return _paths.TryGetValue(For(profile, fingerprint), out var paths) ? paths.ToArray() : [];
+    }
+
+    internal void Remove(ConnectionProfile profile, string fingerprint, string path)
+    {
+        lock (_sync)
+        {
+            var scope = For(profile, fingerprint);
+            if (!_paths.TryGetValue(scope, out var paths)) return;
+            paths.Remove(path);
+            if (paths.Count == 0) _paths.Remove(scope);
+        }
+    }
+}
 public sealed record RemoteSystemInfo(string Hostname, string Uptime, double? CpuPercent,
     long? MemoryUsedBytes, long? MemoryTotalBytes, long? DiskUsedBytes, long? DiskTotalBytes,
     bool IsSupported, string Message)
@@ -35,15 +81,17 @@ public sealed class RemoteWorkspaceService : IAsyncDisposable
     private TrustedSshConnection<SftpClient>? _sftp;
     private TrustedSshConnection<SshClient>? _monitor;
     private readonly RemoteSystemInfoParser _systemParser = new();
-    private readonly HashSet<string> _pendingUploadCleanup = new(StringComparer.Ordinal);
+    private readonly RemoteUploadCleanupLedger _uploadCleanup;
+    private string? _workspaceFingerprint;
     private int _disposed;
 
     public RemoteWorkspaceService(ConnectionProfile profile, Credentials credentials, KnownHostsStore knownHosts,
-        Func<HostKeyChallenge, Task<HostKeyDecision>> confirmHostKey)
+        Func<HostKeyChallenge, Task<HostKeyDecision>> confirmHostKey, RemoteUploadCleanupLedger? uploadCleanup = null)
     {
         _profile = profile.Clone();
         _credentials = credentials;
         _hostKeys = new(_profile.Host, _profile.Port, knownHosts, confirmHostKey);
+        _uploadCleanup = uploadCleanup ?? new();
     }
 
     public Task ConnectAsync(CancellationToken ct = default) => RunAsync(async token =>
@@ -57,12 +105,20 @@ public sealed class RemoteWorkspaceService : IAsyncDisposable
                 info => new SftpClient(info) { OperationTimeout = TimeSpan.FromSeconds(15) }, token,
                 await _hostKeys.GetExpectedFingerprintAsync().ConfigureAwait(false)).ConfigureAwait(false);
         }
-        foreach (var path in _pendingUploadCleanup.ToArray())
+        _workspaceFingerprint = await _hostKeys.GetExpectedFingerprintAsync().ConfigureAwait(false)
+            ?? throw new InvalidOperationException("The workspace host identity was not verified.");
+        foreach (var path in _uploadCleanup.Snapshot(_profile, _workspaceFingerprint))
         {
-            try { await _sftp.Client.DeleteFileAsync(path, token).ConfigureAwait(false); }
+            try
+            {
+                // Listing preserves the final component. DeleteFileAsync canonicalizes
+                // it first and could follow a staging path replaced by a symlink.
+                if (await FindFileAsync(_sftp.Client, path, token).ConfigureAwait(false) is { } file)
+                    await file.DeleteAsync(token).ConfigureAwait(false);
+            }
             catch (SftpPathNotFoundException) { }
             catch (SftpPermissionDeniedException) { continue; } // A server may still hold the cancelled upload open.
-            _pendingUploadCleanup.Remove(path);
+            _uploadCleanup.Remove(_profile, _workspaceFingerprint, path);
         }
     }, ct);
 
@@ -77,7 +133,25 @@ public sealed class RemoteWorkspaceService : IAsyncDisposable
             await foreach (var file in Client.ListDirectoryAsync(path, token).ConfigureAwait(false))
             {
                 if (file.Name is "." or "..") continue;
-                entries.Add(new(file.Name, file.FullName, file.IsDirectory, file.Length, file.LastWriteTime));
+                var attributes = file.Attributes;
+                var targetKind = RemoteLinkTargetKind.None;
+                if (file.IsSymbolicLink)
+                {
+                    try
+                    {
+                        attributes = await Client.GetAttributesAsync(file.FullName, token).ConfigureAwait(false);
+                        targetKind = attributes.IsDirectory ? RemoteLinkTargetKind.Directory : attributes.IsRegularFile
+                            ? RemoteLinkTargetKind.File : RemoteLinkTargetKind.Unsupported;
+                    }
+                    catch (SftpPathNotFoundException) { targetKind = RemoteLinkTargetKind.Missing; }
+                    catch (SftpPermissionDeniedException) { targetKind = RemoteLinkTargetKind.PermissionDenied; }
+                }
+                entries.Add(new(file.Name, file.FullName, attributes.IsDirectory, attributes.Size, file.LastWriteTime)
+                {
+                    IsSymbolicLink = file.IsSymbolicLink,
+                    IsRegularFile = attributes.IsRegularFile,
+                    LinkTargetKind = targetKind
+                });
             }
             return entries.OrderByDescending(e => e.IsDirectory).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase).ToArray();
         }, ct);
@@ -93,12 +167,37 @@ public sealed class RemoteWorkspaceService : IAsyncDisposable
         var connection = _sftp;
         try
         {
-            if (!overwrite && await client.ExistsAsync(remotePath, token).ConfigureAwait(false))
+            var existing = await FindFileAsync(client, remotePath, token).ConfigureAwait(false);
+            if (existing?.IsSymbolicLink == true)
+                throw new IOException(CoreText.Get("A symbolic link cannot be replaced by an upload. Choose a different name.", "上传不能替换符号链接。请选择其他文件名。"));
+            if (!overwrite && existing is not null)
                 throw new IOException(CoreText.Get("The remote file already exists. Confirm replacement before uploading.", "远端文件已存在，请先确认替换后再上传。"));
+            SftpFileAttributes? originalAttributes = null;
+            if (overwrite)
+            {
+                if (existing is not null)
+                {
+                    try { originalAttributes = await client.GetAttributesAsync(remotePath, token).ConfigureAwait(false); }
+                    catch (SftpPathNotFoundException) { }
+                }
+                if (originalAttributes is { IsRegularFile: false })
+                    throw new IOException(CoreText.Get("Only regular remote files can be replaced. Choose a different name.", "只能替换普通远端文件。请选择其他文件名。"));
+            }
             await using var input = new FileStream(localPath, FileMode.Open, FileAccess.Read, FileShare.Read,
                 bufferSize: 65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
-            await client.UploadFileAsync(input, temporary, false, null, token).ConfigureAwait(false);
+            if (originalAttributes is not null)
+            {
+                // Set the original mode on the empty, uniquely created staging file
+                // before any private content is sent to it.
+                using (await client.OpenAsync(temporary, FileMode.CreateNew, FileAccess.Write, token).ConfigureAwait(false)) { }
+                await PreservePermissionsAsync(client, temporary, originalAttributes, token, staging: true).ConfigureAwait(false);
+            }
+            await client.UploadFileAsync(input, temporary, originalAttributes is not null, null, token).ConfigureAwait(false);
+            if (originalAttributes is not null)
+                await PreservePermissionsAsync(client, temporary, originalAttributes, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
+            if ((await FindFileAsync(client, remotePath, token).ConfigureAwait(false))?.IsSymbolicLink == true)
+                throw new IOException(CoreText.Get("The destination became a symbolic link. The upload was not published.", "目标已变为符号链接，上传未发布。"));
             if (!overwrite)
             {
                 // Standard SFTP rename requires a nonexistent destination. Unlike a
@@ -122,7 +221,7 @@ public sealed class RemoteWorkspaceService : IAsyncDisposable
         {
             // A cancelled upload can leave queued writes on its channel. A fresh
             // workspace connection removes only this operation's temporary path.
-            _pendingUploadCleanup.Add(temporary);
+            if (_workspaceFingerprint is { } fingerprint) _uploadCleanup.Add(_profile, fingerprint, temporary);
             _sftp = null;
             _ = FinishCancelledDownloadAsync(connection, null);
             throw new OperationCanceledException(token);
@@ -133,7 +232,11 @@ public sealed class RemoteWorkspaceService : IAsyncDisposable
             if (!token.IsCancellationRequested && client.IsConnected)
             {
                 using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-                try { await client.DeleteFileAsync(temporary, cleanup.Token).ConfigureAwait(false); }
+                try
+                {
+                    if (await FindFileAsync(client, temporary, cleanup.Token).ConfigureAwait(false) is { } file)
+                        await file.DeleteAsync(cleanup.Token).ConfigureAwait(false);
+                }
                 catch (Exception ex) when (ex is SshException or IOException or OperationCanceledException or ObjectDisposedException) { }
             }
         }
@@ -149,7 +252,7 @@ public sealed class RemoteWorkspaceService : IAsyncDisposable
         if (!overwrite && File.Exists(destination))
             throw new IOException(CoreText.Get("The local file already exists. Confirm replacement before downloading.", "本地文件已存在，请先确认替换后再下载。"));
         var directory = Path.GetDirectoryName(destination)!;
-        var temporary = Path.Combine(directory, $".{Path.GetFileName(destination)}.{Guid.NewGuid():N}.partial");
+        var temporary = Path.Combine(directory, TemporaryFileName(Path.GetFileName(destination)));
         var client = Client;
         var connection = _sftp;
         Task? transfer = null;
@@ -188,23 +291,40 @@ public sealed class RemoteWorkspaceService : IAsyncDisposable
     {
         ValidateMutationPath(oldPath);
         ValidateMutationPath(newPath);
-        if (await Client.ExistsAsync(newPath, token).ConfigureAwait(false))
+        if (await FindFileAsync(Client, newPath, token).ConfigureAwait(false) is not null)
             throw new IOException(CoreText.Get("The destination already exists. Choose a different name.", "目标已存在，请选择其他名称。"));
-        await Client.RenameFileAsync(oldPath, newPath, token).ConfigureAwait(false);
+        var source = await FindFileAsync(Client, oldPath, token).ConfigureAwait(false)
+            ?? throw new SftpPathNotFoundException(oldPath);
+        // ISftpFile.MoveTo sends the source listing path directly, preserving links.
+        await Task.Run(() => source.MoveTo(newPath), token).ConfigureAwait(false);
     }, ct);
 
     public Task DeleteAsync(string path, bool isDirectory, CancellationToken ct = default) => RunAsync(async token =>
     {
         ValidateMutationPath(path);
-        if (isDirectory)
+        var file = await FindFileAsync(Client, path, token).ConfigureAwait(false)
+            ?? throw new SftpPathNotFoundException(path);
+        if (file.IsDirectory)
         {
             await foreach (var entry in Client.ListDirectoryAsync(path, token).ConfigureAwait(false))
                 if (entry.Name is not ("." or ".."))
                     throw new IOException(CoreText.Get("The directory is not empty. Recursive deletion is not supported.", "目录不为空，不支持递归删除。"));
-            await Client.DeleteDirectoryAsync(path, token).ConfigureAwait(false);
         }
-        else await Client.DeleteFileAsync(path, token).ConfigureAwait(false);
+        // The listing's lstat type distinguishes a directory link from a directory.
+        // DeleteAsync sends REMOVE for a link without canonicalizing its final name.
+        await file.DeleteAsync(token).ConfigureAwait(false);
     }, ct);
+
+    private static async Task<ISftpFile?> FindFileAsync(SftpClient client, string path, CancellationToken token)
+    {
+        ValidateMutationPath(path);
+        var slash = path.LastIndexOf('/');
+        var parent = slash < 0 ? "." : slash == 0 ? "/" : path[..slash];
+        var name = path[(slash + 1)..];
+        await foreach (var file in client.ListDirectoryAsync(parent, token).ConfigureAwait(false))
+            if (file.Name == name) return file;
+        return null;
+    }
 
     public Task<RemoteSystemInfo> GetSystemInfoAsync(CancellationToken ct = default) => RunAsync(async token =>
     {
@@ -298,7 +418,34 @@ fi
         var name = path[(slash + 1)..];
         if (string.IsNullOrEmpty(name) || name is "." or "..")
             throw new ArgumentException(CoreText.Get("Enter a remote file path.", "请输入远端文件路径。"));
-        return $"{parent}.{name}.{Guid.NewGuid():N}.partial";
+        return parent + TemporaryFileName(name);
+    }
+
+    // Keep the destination recognizable without exceeding the server's common
+    // 255-byte component limit, including when its name contains multibyte text.
+    private static string TemporaryFileName(string name) =>
+        $".{string.Concat(name.EnumerateRunes().Take(24))}.{Guid.NewGuid():N}.partial";
+
+    private static async Task PreservePermissionsAsync(SftpClient client, string path,
+        SftpFileAttributes original, CancellationToken token, bool staging = false)
+    {
+        var attributes = await client.GetAttributesAsync(path, token).ConfigureAwait(false);
+        attributes.OwnerCanRead = original.OwnerCanRead;
+        // Reopening the staging file needs owner-write even when the destination
+        // is read-only. Restore the exact mode before publishing the replacement.
+        attributes.OwnerCanWrite = staging || original.OwnerCanWrite;
+        attributes.OwnerCanExecute = original.OwnerCanExecute;
+        attributes.GroupCanRead = original.GroupCanRead;
+        attributes.GroupCanWrite = original.GroupCanWrite;
+        attributes.GroupCanExecute = original.GroupCanExecute;
+        attributes.OthersCanRead = original.OthersCanRead;
+        attributes.OthersCanWrite = original.OthersCanWrite;
+        attributes.OthersCanExecute = original.OthersCanExecute;
+        attributes.IsUIDBitSet = original.IsUIDBitSet;
+        attributes.IsGroupIDBitSet = original.IsGroupIDBitSet;
+        attributes.IsStickyBitSet = original.IsStickyBitSet;
+        token.ThrowIfCancellationRequested();
+        client.SetAttributes(path, attributes);
     }
 
     private static async Task FinishCancelledDownloadAsync(TrustedSshConnection<SftpClient>? connection, Task? transfer)

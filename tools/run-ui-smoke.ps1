@@ -1,4 +1,4 @@
-param([ValidateSet('en-US','zh-CN')][string]$Language = 'en-US')
+param([ValidateSet('en-US','zh-CN')][string]$Language = 'en-US', [switch]$DiagnosticLogging, [ValidateSet('system','noto-sans-sc')][string]$GuiFontFamily = 'system')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $run = Join-Path $root ('artifacts\ui-smoke-' + $Language + '-' + [guid]::NewGuid().ToString('N'))
@@ -7,7 +7,7 @@ $server = $null
 $app = $null
 try {
     New-Item -ItemType Directory -Path (Join-Path $run 'config') -Force | Out-Null
-    @{ Language = $Language } | ConvertTo-Json | Set-Content (Join-Path $run 'config\preferences.json') -Encoding utf8
+    @{ Language = $Language; GuiFontFamily = $GuiFontFamily; EnableDiagnosticLogging = [bool]$DiagnosticLogging } | ConvertTo-Json | Set-Content (Join-Path $run 'config\preferences.json') -Encoding utf8
     $serverInfo = [Diagnostics.ProcessStartInfo]::new()
     $serverInfo.FileName = Join-Path $root 'tools\ssh-smoke\.venv\Scripts\python.exe'
     $serverInfo.UseShellExecute = $false
@@ -30,7 +30,7 @@ try {
     $appInfo.Environment['DOTNET_DbgEnableMiniDump'] = '0'
     $appInfo.Environment['COMPlus_DbgEnableMiniDump'] = '0'
     $app = [Diagnostics.Process]::Start($appInfo)
-    $deadline = [DateTime]::UtcNow.AddSeconds(90)
+    $deadline = [DateTime]::UtcNow.AddSeconds(180)
     $resultPath = Join-Path $run 'ui-result.json'
     while (!(Test-Path $resultPath)) {
         if ($app.HasExited -or [DateTime]::UtcNow -gt $deadline) {

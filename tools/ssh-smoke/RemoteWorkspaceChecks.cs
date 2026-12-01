@@ -1,5 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
+using Renci.SshNet;
+using Renci.SshNet.Sftp;
 using TerminalSsh.Core;
 
 internal static class RemoteWorkspaceChecks
@@ -40,6 +42,8 @@ internal static class RemoteWorkspaceChecks
             Check(entries.Any(e => e.Name == "数据.bin" && e.Size == content.Length), "SFTP uploaded file size metadata");
             pass("SFTP upload/download preserve binary bytes and Unicode paths");
 
+            await VerifySymbolicLinksAsync(workspace, localSource, runDirectory, fixtureRoot, pass);
+
             var replacement = Encoding.UTF8.GetBytes("replacement payload — 替换\n");
             await File.WriteAllBytesAsync(localSource, replacement);
             await MustFail(() => workspace.UploadAsync(localSource, remoteFile), "upload without overwrite confirmation");
@@ -53,6 +57,47 @@ internal static class RemoteWorkspaceChecks
             Check(SameHash(replacement, await File.ReadAllBytesAsync(localDownloaded)), "atomic overwrite yields replacement bytes");
             Check((await workspace.ListDirectoryAsync(remoteDirectory)).Count == 1, "successful transfer leaves no temporary remote files");
             pass("SFTP safely replaces existing upload/download targets without temporary-file residue");
+
+            var longName = new string('n', 236) + ".bin";
+            var longRemote = "/" + longName;
+            await workspace.UploadAsync(localSource, longRemote);
+            var longDownloadDirectory = Path.Combine(runDirectory, "long-download");
+            Directory.CreateDirectory(longDownloadDirectory);
+            var longDownloaded = Path.Combine(longDownloadDirectory, longName);
+            await workspace.DownloadAsync(longRemote, longDownloaded);
+            Check(SameHash(replacement, await File.ReadAllBytesAsync(longDownloaded)), "long filename roundtrip bytes");
+            await workspace.DeleteAsync(longRemote, false);
+            Check(!Directory.EnumerateFiles(longDownloadDirectory, "*.partial").Any(), "long download leaves no temporary file");
+            pass("SFTP upload/download support valid 240-character filenames without overlong temporary names");
+
+            var expectedFingerprint = await store.GetFingerprintAsync(profile.Host, profile.Port);
+            using (var metadata = new SftpClient(profile.Host, profile.Port, profile.Username, credentials.Password))
+            {
+                metadata.HostKeyReceived += (_, args) => args.CanTrust = expectedFingerprint ==
+                    "SHA256:" + Convert.ToBase64String(SHA256.HashData(args.HostKey)).TrimEnd('=');
+                await metadata.ConnectAsync(CancellationToken.None);
+                foreach (short mode in new short[] { 600, 755, 400, 444, 0 })
+                {
+                    var modePath = $"/preserve-mode-{mode}.bin";
+                    await workspace.UploadAsync(localSource, modePath);
+                    metadata.ChangePermissions(modePath, mode);
+                    Check(PermissionMode(await metadata.GetAttributesAsync(modePath, CancellationToken.None)) == mode, "fixture reports original POSIX mode");
+                    await workspace.UploadAsync(localSource, modePath, overwrite: true);
+                    Check(PermissionMode(await metadata.GetAttributesAsync(modePath, CancellationToken.None)) == mode, $"replacement preserves mode {mode}");
+                    await workspace.DeleteAsync(modePath, false);
+                }
+                const string deniedPath = "/deny-mode-change.bin";
+                await workspace.UploadAsync(localSource, deniedPath);
+                metadata.ChangePermissions(deniedPath, 600);
+                await File.WriteAllBytesAsync(localSource, Encoding.UTF8.GetBytes("replacement must not be published"));
+                await MustFail(() => workspace.UploadAsync(localSource, deniedPath, overwrite: true), "denied permission preservation");
+                Check(SameHash(replacement, await File.ReadAllBytesAsync(Path.Combine(fixtureRoot, "deny-mode-change.bin"))), "failed chmod preserves original file bytes");
+                Check(PermissionMode(await metadata.GetAttributesAsync(deniedPath, CancellationToken.None)) == 600, "failed chmod preserves original mode");
+                Check(!(await workspace.ListDirectoryAsync("/")).Any(e => e.Name.EndsWith(".partial", StringComparison.Ordinal)), "failed chmod removes staging file");
+                await File.WriteAllBytesAsync(localSource, replacement);
+                await workspace.DeleteAsync(deniedPath, false);
+            }
+            pass("SFTP atomic replacement preserves private, executable and read-only modes; denied chmod preserves the original");
 
             const string renamed = remoteDirectory + "/已重命名.bin";
             await workspace.RenameAsync(remoteFile, renamed);
@@ -130,6 +175,8 @@ internal static class RemoteWorkspaceChecks
             pass("SSH exec reports Linux swap capacity and usage independently from RAM");
         }
 
+        await VerifyReplacementCleanupAsync(profile, credentials, store, UnexpectedPrompt, runDirectory, fixtureRoot, pass);
+
         var monitorOnlyProfile = profile.Clone();
         monitorOnlyProfile.Username = "smoke-monitor-only";
         await using (var monitor = new RemoteWorkspaceService(monitorOnlyProfile, credentials, store, UnexpectedPrompt))
@@ -176,7 +223,106 @@ internal static class RemoteWorkspaceChecks
         }
     }
 
+    private static async Task VerifySymbolicLinksAsync(RemoteWorkspaceService workspace, string localSource,
+        string runDirectory, string fixtureRoot, Action<string> pass)
+    {
+        var entries = await workspace.ListDirectoryAsync("/");
+        var directory = entries.Single(e => e.Name == "link-dir");
+        var file = entries.Single(e => e.Name == "link-file");
+        var broken = entries.Single(e => e.Name == "link-broken");
+        var denied = entries.Single(e => e.Name == "link-denied");
+        Check(directory.IsSymbolicLink && directory.IsDirectory && !directory.CanDownload &&
+            directory.LinkTargetKind == RemoteLinkTargetKind.Directory, "directory link resolves its navigation type");
+        Check(file.IsSymbolicLink && !file.IsDirectory && file.CanDownload &&
+            file.LinkTargetKind == RemoteLinkTargetKind.File, "file link resolves its download type");
+        Check(broken.IsSymbolicLink && !broken.IsDirectory && !broken.CanDownload &&
+            broken.LinkTargetKind == RemoteLinkTargetKind.Missing, "broken link stays visible without a fake file type");
+        Check(denied.IsSymbolicLink && !denied.CanDownload && denied.LinkTargetKind == RemoteLinkTargetKind.PermissionDenied,
+            "permission denied link is distinct from a missing target");
+        Check((await workspace.ListDirectoryAsync(directory.FullPath)).Any(e => e.Name == "payload.txt"),
+            "directory link navigation lists the real target");
+        var downloaded = Path.Combine(runDirectory, "link-download.txt");
+        await workspace.DownloadAsync(file.FullPath, downloaded);
+        var target = Path.Combine(fixtureRoot, "link-target", "payload.txt");
+        var original = await File.ReadAllBytesAsync(target);
+        Check(SameHash(original, await File.ReadAllBytesAsync(downloaded)), "file link download follows target bytes");
+        foreach (var link in new[] { directory, file, broken, denied })
+            await MustFail(() => workspace.UploadAsync(localSource, link.FullPath, overwrite: true), "upload over symbolic link " + link.Name);
+        Check(SameHash(original, await File.ReadAllBytesAsync(target)), "refused link replacement preserves target bytes");
+        Check((await workspace.ListDirectoryAsync("/")).Count(e => e.IsSymbolicLink) == 4, "refused uploads preserve every link");
+        await workspace.RenameAsync(file.FullPath, "/renamed-file-link");
+        Check((await workspace.ListDirectoryAsync("/")).Any(e => e.Name == "renamed-file-link" && e.IsSymbolicLink && e.CanDownload),
+            "rename changes the link name instead of the target");
+        await workspace.DeleteAsync(directory.FullPath, true);
+        await workspace.DeleteAsync("/renamed-file-link", false);
+        await workspace.DeleteAsync(broken.FullPath, false);
+        await workspace.DeleteAsync(denied.FullPath, false);
+        Check(!(await workspace.ListDirectoryAsync("/")).Any(e => e.IsSymbolicLink), "link deletion removes link entries");
+        Check(Directory.Exists(Path.Combine(fixtureRoot, "link-target")) && SameHash(original, await File.ReadAllBytesAsync(target)),
+            "directory/file link deletion keeps nonempty target and bytes");
+        pass("SFTP resolves directory/file links, distinguishes broken/denied targets and refuses upload replacement");
+        pass("SFTP renames and unlinks symbolic links without deleting or renaming their targets");
+    }
+
+    private static async Task VerifyReplacementCleanupAsync(ConnectionProfile profile, Credentials credentials,
+        KnownHostsStore store, Func<HostKeyChallenge, Task<HostKeyDecision>> confirm, string runDirectory,
+        string fixtureRoot, Action<string> pass)
+    {
+        var ledger = new RemoteUploadCleanupLedger();
+        var localSource = Path.Combine(runDirectory, "cleanup-original.bin");
+        var original = Encoding.UTF8.GetBytes("Original survives replacement workspace cleanup");
+        await File.WriteAllBytesAsync(localSource, original);
+        const string remote = "/slow-upload-ledger.bin";
+        await using (var old = new RemoteWorkspaceService(profile, credentials, store, confirm, ledger))
+        {
+            await old.ConnectAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            await old.UploadAsync(localSource, remote);
+            var large = Path.Combine(runDirectory, "cleanup-large.bin");
+            await File.WriteAllBytesAsync(large, new byte[4 * 1024 * 1024]);
+            using var cancellation = new CancellationTokenSource();
+            var transfer = old.UploadAsync(large, remote, overwrite: true, cancellation.Token);
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            while (!Directory.EnumerateFiles(fixtureRoot, ".slow-upload-ledger.bin.*.partial").Any())
+            {
+                if (transfer.IsCompleted || watch.Elapsed > TimeSpan.FromSeconds(5))
+                    throw new Exception("Replacement-cleanup fixture did not start the live upload.");
+                await Task.Delay(10);
+            }
+            await cancellation.CancelAsync();
+            await MustCancel(() => transfer, "upload before workspace replacement");
+        }
+        var partial = Directory.EnumerateFiles(fixtureRoot, ".slow-upload-ledger.bin.*.partial").Single();
+        var otherUser = profile.Clone();
+        otherUser.Username = "smoke-monitor-reset";
+        await using (var isolated = new RemoteWorkspaceService(otherUser, credentials, store, confirm, ledger))
+            await isolated.ConnectAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        Check(File.Exists(partial), "a different username cannot consume another account's cleanup record");
+        var unrelatedPartial = Path.Combine(fixtureRoot, ".unrelated-operation.partial");
+        await File.WriteAllTextAsync(unrelatedPartial, "not owned by this upload");
+        await using (var replacement = new RemoteWorkspaceService(profile.Clone(), credentials, store, confirm, ledger))
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            do
+            {
+                await replacement.ConnectAsync().WaitAsync(TimeSpan.FromSeconds(10));
+                if (!File.Exists(partial)) break;
+                if (watch.Elapsed > TimeSpan.FromSeconds(20)) throw new TimeoutException("Replacement workspace did not clean the owned staging path.");
+                await Task.Delay(250);
+            } while (true);
+            Check((await replacement.ListDirectoryAsync("/")).Any(e => e.Name == "welcome.txt"), "replacement workspace remains usable");
+        }
+        Check(File.Exists(unrelatedPartial), "exact-path cleanup preserves unrelated partial files");
+        Check(SameHash(original, await File.ReadAllBytesAsync(Path.Combine(fixtureRoot, remote.TrimStart('/')))),
+            "replacement cleanup preserves the original destination");
+        File.Delete(unrelatedPartial);
+        pass("Canceled-upload cleanup survives service disposal/replacement and stays scoped to its owner identity and exact path");
+    }
+
     private static bool SameHash(byte[] expected, byte[] actual) => SHA256.HashData(expected).SequenceEqual(SHA256.HashData(actual));
+    private static short PermissionMode(SftpFileAttributes attributes) => (short)(
+        (attributes.OwnerCanRead ? 400 : 0) + (attributes.OwnerCanWrite ? 200 : 0) + (attributes.OwnerCanExecute ? 100 : 0) +
+        (attributes.GroupCanRead ? 40 : 0) + (attributes.GroupCanWrite ? 20 : 0) + (attributes.GroupCanExecute ? 10 : 0) +
+        (attributes.OthersCanRead ? 4 : 0) + (attributes.OthersCanWrite ? 2 : 0) + (attributes.OthersCanExecute ? 1 : 0));
     private static bool ContainsHostKeyFailure(Exception? exception) => exception is HostKeyRejectedException || exception?.InnerException is { } inner && ContainsHostKeyFailure(inner);
     private static void Check(bool condition, string message) { if (!condition) throw new Exception("FAIL " + message); }
     private static async Task MustCancel(Func<Task> action, string name)

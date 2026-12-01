@@ -227,6 +227,39 @@ public sealed class AppStorageTests : IDisposable
         Assert.Equal("light", (await new PreferencesStore(storage.ConfigDirectory).LoadAsync()).Theme);
     }
 
+    [Theory]
+    [InlineData(".vault-rotation")]
+    [InlineData(".profile-transaction")]
+    public async Task ModernMigrationRejectsUnfinishedCommitWithoutActivatingDestinationOrChangingSource(string pendingName)
+    {
+        var oldConfig = Path.Combine(Legacy, "profiles", "default", "config");
+        var profile = new ConnectionProfile { Name = "synthetic", Host = "fixture.invalid", Username = "old-user", HasSavedCredential = true };
+        using (var vault = new ConfigVault(oldConfig))
+        {
+            var repository = new ProfileRepository(oldConfig, vault);
+            await repository.UpsertAsync(profile, new("synthetic-secret", ""), null);
+            using var held = new FileStream(Path.Combine(oldConfig, "credentials.vault"), FileMode.Open, FileAccess.Read, FileShare.Read);
+            if (pendingName == ".vault-rotation")
+                await Assert.ThrowsAsync<IOException>(() => vault.SetMasterPasswordAsync("synthetic-master"));
+            else
+            {
+                var updated = profile.Clone(); updated.Username = "new-user";
+                await Assert.ThrowsAsync<ConfigCommitPendingException>(() => repository.UpsertAsync(updated, new("synthetic-new-secret", ""), profile));
+            }
+        }
+        var originalBytes = Directory.GetFiles(oldConfig, "*", SearchOption.AllDirectories)
+            .ToDictionary(path => Path.GetRelativePath(oldConfig, path), File.ReadAllBytes);
+        var storage = AppStorage.Resolve(Executable, LocalAppData, [], false);
+        await Assert.ThrowsAsync<InvalidDataException>(() => storage.MigrateLegacyAsync(Legacy));
+        Assert.False(Directory.Exists(storage.ConfigDirectory));
+        foreach (var (path, bytes) in originalBytes)
+            Assert.Equal(bytes, await File.ReadAllBytesAsync(Path.Combine(oldConfig, path)));
+        Assert.True(Directory.Exists(Path.Combine(oldConfig, pendingName)));
+        using var recovered = new ConfigVault(oldConfig);
+        if (pendingName == ".vault-rotation") Assert.True(await recovered.TryUnlockAsync("synthetic-master"));
+        Assert.Single(await new ProfileRepository(oldConfig, recovered).LoadAsync());
+    }
+
     private async Task WriteLegacyAsync()
     {
         Directory.CreateDirectory(Legacy);

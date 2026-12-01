@@ -11,7 +11,9 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using TerminalSsh.Core;
+using Windows.ApplicationModel.DataTransfer;
 using Windows.UI;
+using Windows.UI.ViewManagement;
 
 namespace TerminalSsh.App;
 
@@ -21,17 +23,27 @@ public sealed partial class MainWindow : Window
     private readonly ProfileStore _profiles;
     private readonly KnownHostsStore _knownHosts;
     private readonly CredentialStore _credentialStore;
+    private readonly ProfileRepository _profileRepository;
     private readonly List<ConnectionProfile> _allProfiles = [];
     private readonly ObservableCollection<ProfileRow> _visibleProfiles = [];
     private readonly SemaphoreSlim _dialogGate = new(1, 1);
+    private readonly AccessibilitySettings _accessibilitySettings = new();
+    private readonly UISettings _systemUiSettings = new();
+    private bool _systemColorEventsRegistered;
+    private CancellationTokenSource _windowLifetime = new();
     private bool _closing;
     private bool _allowClose;
     private bool _loaded;
+    private bool _profilesReady;
+    private bool _loadingWorkspace;
+    private bool _vaultUsesMasterPassword;
     private bool _exitRequested;
     private bool _closePromptPending;
     private bool _hiddenToTray;
+    private bool _minimizedToTaskbar;
     private bool _sidebarOpen = true;
     private bool _showHomeExplicitly;
+    private bool _syncingProfileSelection;
     private bool _dialogOpen;
     private TrayIconService? _tray;
     private SettingsPane? _settingsPane;
@@ -49,6 +61,7 @@ public sealed partial class MainWindow : Window
         _profiles = new(App.Storage.ConfigDirectory, _vault);
         _knownHosts = new(App.Storage.ConfigDirectory, _vault);
         _credentialStore = new(App.Storage.ConfigDirectory, _vault);
+        _profileRepository = new(App.Storage.ConfigDirectory, _vault);
         InitializeComponent();
         Root.Language = L.CurrentLanguage;
         Title = L.Text("MicaShell · SSH Workspace", "MicaShell · SSH 工作空间") + (App.Storage.ProfileName == "default" ? "" : $" · {App.Storage.ProfileName}") + (App.Storage.IsDevelopment ? " [Dev]" : "");
@@ -59,16 +72,25 @@ public sealed partial class MainWindow : Window
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "icon.ico"));
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Standard;
         ApplyPreferences();
-        UpdateVaultBadge();
+        SetWorkspaceReady(false);
         ProfileList.ItemsSource = _visibleProfiles;
         QuickLaunchRepeater.ItemsSource = _visibleProfiles;
         SessionTabs.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(SessionTabs_PointerReleased), handledEventsToo: true);
         Root.Loaded += OnLoaded;
         Root.SizeChanged += (_, _) => UpdateSidebarWidth();
         Root.ActualThemeChanged += (_, _) => UpdateAppearance();
+        // AccessibilitySettings.HighContrastChanged can fail with ERROR_NOT_FOUND
+        // in an unpackaged desktop process. UISettings supplies desktop color changes.
+        try
+        {
+            _systemUiSettings.ColorValuesChanged += OnSystemColorsChanged;
+            _systemColorEventsRegistered = true;
+        }
+        catch (System.Runtime.InteropServices.COMException ex) { App.LogException(ex); }
+        Activated += (_, _) => { if (!_windowClosed) UpdateAppearance(); };
         AppWindow.Closing += OnWindowClosing;
         AppWindow.Changed += OnAppWindowChanged;
-        Closed += (_, _) => { _windowClosed = true; _vault.Lock(); _tray?.Dispose(); _tray = null; };
+        Closed += (_, _) => { _windowClosed = true; _windowLifetime.Cancel(); _windowLifetime.Dispose(); if (_systemColorEventsRegistered) _systemUiSettings.ColorValuesChanged -= OnSystemColorsChanged; _vault.Lock(); _tray?.Dispose(); _tray = null; };
     }
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
@@ -77,44 +99,82 @@ public sealed partial class MainWindow : Window
         _loaded = true;
         EnsureTray();
         UpdateSidebarWidth();
-        UpdateVaultBadge();
-        if (_vault.RequiresPassphrase && !_vault.IsUnlocked)
-        {
-            if (!await EnsureVaultUnlockedAsync())
-            {
-                _allowClose = true;
-                Close();
-                return;
-            }
-        }
-        try
-        {
-            _allProfiles.AddRange(await _profiles.LoadAsync());
-            RefreshProfiles();
-        }
-        catch (Exception ex) { ShowError(L.Text($"Could not read host profiles: {ex.Message}", $"读取主机配置失败：{ex.Message}")); }
-        if (App.StartupWarning is { } warning) ShowError(warning);
+        if (!await LoadWorkspaceAsync()) return;
 #if DEBUG
         if (Environment.GetCommandLineArgs().Contains("--ui-smoke")) await RunUiSmokeAsync();
 #endif
+    }
+
+    private async Task<bool> LoadWorkspaceAsync()
+    {
+        if (_loadingWorkspace || _closing || _windowClosed) return false;
+        _loadingWorkspace = true;
+        SetWorkspaceReady(false);
+        try
+        {
+            UpdateVaultBadge();
+            if (_vault.RequiresPassphrase && !_vault.IsUnlocked && !await EnsureVaultUnlockedAsync())
+            {
+                _allowClose = true;
+                Close();
+                return false;
+            }
+            var profiles = await _profileRepository.LoadAsync(_windowLifetime.Token);
+            if (_closing || _windowClosed) return false;
+            _allProfiles.Clear();
+            _allProfiles.AddRange(profiles);
+            SetWorkspaceReady(true);
+            RefreshProfiles();
+            DismissNotice();
+            if (App.StartupWarning is { } warning) ShowError(warning);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            if (_closing || _windowClosed) return false;
+            SetWorkspaceReady(false);
+            ShowError(L.Text($"Could not open this workspace. Original configuration was preserved: {ex.Message}", $"无法打开工作区，原有配置已保留：{ex.Message}"));
+            var retry = new Button { Content = L.Text("Retry", "重试") };
+            retry.Click += async (_, _) => await LoadWorkspaceAsync();
+            Notice.ActionButton = retry;
+            return false;
+        }
+        finally { _loadingWorkspace = false; }
+    }
+
+    private void SetWorkspaceReady(bool ready)
+    {
+        _profilesReady = ready;
+        ProfileList.IsEnabled = SearchBox.IsEnabled = SettingsButton.IsEnabled =
+            AddProfileButton.IsEnabled = HomeView.IsEnabled = ready;
     }
 
     private void UpdateVaultBadge()
     {
         if (VaultStatusText is null) return;
         var master = _vault.ProtectionMode == VaultProtectionMode.Passphrase;
+        _vaultUsesMasterPassword = master;
         VaultStatusText.Text = master ? L.Text("Master key", "主密码") : L.Text("Encrypted", "已加密");
         ToolTipService.SetToolTip(VaultStatusBadge, master
             ? L.Text("Config & saved credentials encrypted with Master Password (PBKDF2-SHA256 + AES-256-GCM)", "配置与已保存凭据使用主密码加密（PBKDF2-SHA256 + AES-256-GCM）")
             : L.Text("Config & saved credentials encrypted with Windows DPAPI + AES-256-GCM", "配置与已保存凭据使用 Windows DPAPI + AES-256-GCM 加密"));
+        UpdateOverviewStatusTiles();
     }
 
-    private async Task<bool> EnsureVaultUnlockedAsync()
+    private Task<bool> EnsureVaultUnlockedAsync() => UnlockVaultAsync(_vault, ShowDialogAsync);
+
+    private async Task<bool> UnlockVaultAsync(ConfigVault vault, Func<ContentDialog, Task<ContentDialogResult>> showDialog)
     {
-        var errorText = new TextBlock { FontSize = 12, Visibility = Visibility.Collapsed, TextWrapping = TextWrapping.Wrap, Foreground = StateBrush(SessionState.Faulted) };
-        while (!_vault.IsUnlocked && !_windowClosed && !_closing)
+        var errorMessage = "";
+        while (!vault.IsUnlocked && !_windowClosed && !_closing)
         {
             var passwordBox = new PasswordBox { Header = L.Text("Master password", "主密码"), MinWidth = 320 };
+            var errorText = new TextBlock
+            {
+                Text = errorMessage, FontSize = 12,
+                Visibility = string.IsNullOrEmpty(errorMessage) ? Visibility.Collapsed : Visibility.Visible,
+                TextWrapping = TextWrapping.Wrap, Foreground = StateBrush(SessionState.Faulted)
+            };
             var content = new StackPanel { Spacing = 12 };
             content.Children.Add(new TextBlock
             {
@@ -134,23 +194,21 @@ public sealed partial class MainWindow : Window
                 DefaultButton = ContentDialogButton.Primary
             };
             dialog.Opened += (_, _) => passwordBox.Focus(FocusState.Programmatic);
-            if (await ShowDialogAsync(dialog) != ContentDialogResult.Primary) return false;
+            if (await showDialog(dialog) != ContentDialogResult.Primary) return false;
             try
             {
-                var ok = await _vault.TryUnlockAsync(passwordBox.Password);
+                var ok = await vault.TryUnlockAsync(passwordBox.Password);
                 passwordBox.Password = "";
                 if (ok) return true;
-                errorText.Text = L.Text("Incorrect master password. Please try again.", "主密码不正确，请重试。");
-                errorText.Visibility = Visibility.Visible;
+                errorMessage = L.Text("Incorrect master password. Please try again.", "主密码不正确，请重试。");
             }
             catch (Exception ex)
             {
                 passwordBox.Password = "";
-                errorText.Text = ex.Message;
-                errorText.Visibility = Visibility.Visible;
+                errorMessage = ex.Message;
             }
         }
-        return _vault.IsUnlocked;
+        return vault.IsUnlocked;
     }
 
     private void UpdateSidebarWidth()
@@ -183,8 +241,23 @@ public sealed partial class MainWindow : Window
     {
         if (_panes.Count == 0) return;
         _showHomeExplicitly = false;
+        SyncSidebarSelectionToActiveTab();
         UpdateSessionStatus();
         DispatcherQueue.TryEnqueue(() => SelectedTerminal?.FocusTerminal());
+    }
+
+    private void SyncSidebarSelectionToActiveTab()
+    {
+        if (SelectedTerminal is not { } terminal) return;
+        var row = _visibleProfiles.FirstOrDefault(r => r.Profile.Id == terminal.Profile.Id);
+        if (row is null || ReferenceEquals(ProfileList.SelectedItem, row)) return;
+        _syncingProfileSelection = true;
+        try
+        {
+            ProfileList.SelectedItem = row;
+            UpdateSelection();
+        }
+        finally { _syncingProfileSelection = false; }
     }
 
     private void RefreshProfiles(string? selectId = null)
@@ -206,19 +279,215 @@ public sealed partial class MainWindow : Window
         EmptyListDescription.Text = string.IsNullOrEmpty(search) ? L.Text("Save a host and connect with one click.", "保存地址与偏好，一键进入终端。") : L.Text("Try a host name, address, username or group.", "试试主机名、地址、用户名或分组。");
         ProfileCountText.Text = L.Text($"{_allProfiles.Count} {(_allProfiles.Count == 1 ? "host" : "hosts")}", $"{_allProfiles.Count} 台主机");
         SidebarHostCount.Text = _allProfiles.Count.ToString();
-        ProfileList.SelectedItem = _visibleProfiles.FirstOrDefault(p => p.Profile.Id == selectId);
+        _syncingProfileSelection = true;
+        try
+        {
+            ProfileList.SelectedItem = _visibleProfiles.FirstOrDefault(p => p.Profile.Id == selectId) ?? _visibleProfiles.FirstOrDefault();
+        }
+        finally { _syncingProfileSelection = false; }
         UpdateSelection();
+        UpdateOverviewStatusTiles();
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (!_windowClosed) App.ApplyGuiFont(Root, _preferences);
+        });
     }
 
     private void UpdateSelection()
     {
         if (DetailEditButton is null) return;
         var p = SelectedProfile;
-        DetailEditButton.IsEnabled = DeleteButton.IsEnabled = ConnectButton.IsEnabled = p is not null;
-        SelectedNameText.Text = p?.Name ?? L.Text("No host selected", "尚未选择主机");
-        SelectedDetailsText.Text = p is null ? L.Text("Profiles stay on this device. Passwords and key passphrases are kept only for the current session.", "连接信息保存在本机，密码和私钥口令仅在当前会话中使用。") :
-            $"{p.Username}@{p.Host}:{p.Port}  ·  {p.Group}\n{(p.Authentication == AuthenticationKind.PrivateKey ? L.Text("Private key", "私钥认证") : L.Text("Password", "密码认证"))}  ·  {L.Text($"Keepalive {p.KeepAliveSeconds}s", $"{p.KeepAliveSeconds} 秒保活")}  ·  {(p.AutoReconnect ? L.Text("Automatic reconnect", "自动重连") : L.Text("Manual reconnect", "手动重连"))}{(p.UseTmux ? $"  ·  tmux: {p.TmuxSession}" : "")}";
+        var hasSelection = p is not null;
+        DetailConnectButton.IsEnabled = DetailEditButton.IsEnabled = DeleteButton.IsEnabled = hasSelection;
+        SelectedHostCard.Visibility = hasSelection ? Visibility.Visible : Visibility.Collapsed;
+        EmptyWelcomeCard.Visibility = hasSelection ? Visibility.Collapsed : Visibility.Visible;
+        if (p is null)
+        {
+            SelectedNameText.Text = L.Text("No host selected", "尚未选择主机");
+            SelectedEndpointText.Text = "";
+            SelectedHostChips.Children.Clear();
+            SelectedHostStatusPill.Visibility = Visibility.Collapsed;
+            SelectedGroupPill.Visibility = Visibility.Collapsed;
+            UpdateQuickConnectCard();
+            return;
+        }
+
+        SelectedNameText.Text = p.Name;
+        SelectedEndpointText.Text = $"{p.Username}@{p.Host}:{p.Port}";
+        CopyEndpointIcon.Glyph = "\uE8C8";
+        var (hostFg, hostFill, hostBorder) = HostAccentPalette(p);
+        SelectedHostAccentStrip.Background = hostFg;
+        SelectedHostAvatar.Background = hostFill;
+        SelectedHostAvatar.BorderBrush = hostBorder;
+        SelectedHostAvatarIcon.Foreground = hostFg;
+
+        if (!string.IsNullOrWhiteSpace(p.Group))
+        {
+            SelectedGroupText.Text = p.Group;
+            SelectedGroupPill.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            SelectedGroupPill.Visibility = Visibility.Collapsed;
+        }
+
+        BuildSelectedHostChips(p);
+        UpdateSelectedHostStatusBadge();
         UpdateQuickConnectCard();
+    }
+
+    private bool IsHighContrast => _accessibilitySettings.HighContrast;
+
+    private void OnSystemColorsChanged(UISettings sender, object args) =>
+        DispatcherQueue.TryEnqueue(() => { if (!_windowClosed) UpdateAppearance(); });
+
+    private static string PaletteThemeKey(bool highContrast, ElementTheme theme) =>
+        highContrast ? "HighContrast" : theme == ElementTheme.Light ? "Light" : "Dark";
+
+    private Brush ResolveThemeBrush(string key, Color lightFallback, Color darkFallback, bool? highContrast = null)
+    {
+        var themeKey = PaletteThemeKey(highContrast ?? IsHighContrast, Root.ActualTheme);
+        foreach (var dict in Application.Current.Resources.MergedDictionaries)
+        {
+            if (dict.ThemeDictionaries.TryGetValue(themeKey, out var entry) &&
+                entry is ResourceDictionary themeDict &&
+                themeDict.TryGetValue(key, out var found) &&
+                found is Brush brush)
+                return brush;
+        }
+        return new SolidColorBrush(Root.ActualTheme == ElementTheme.Light ? lightFallback : darkFallback);
+    }
+
+    private void BuildSelectedHostChips(ConnectionProfile p)
+    {
+        SelectedHostChips.Children.Clear();
+        var authLabel = p.Authentication == AuthenticationKind.PrivateKey
+            ? (p.HasVaultPrivateKey ? L.Text("Vault key", "加密私钥") : L.Text("SSH key", "私钥认证"))
+            : L.Text("Password", "密码认证");
+        SelectedHostChips.Children.Add(OverviewChip(authLabel, "Auth"));
+
+        if (p.HasSavedCredential || p.HasVaultPrivateKey)
+        {
+            SelectedHostChips.Children.Add(OverviewChip(L.Text("Saved credentials", "已加密保存"), "Auth", "\uE73E"));
+        }
+
+        SelectedHostChips.Children.Add(OverviewChip(L.Text($"Keepalive {p.KeepAliveSeconds}s", $"保活 {p.KeepAliveSeconds}s"), "Host"));
+        SelectedHostChips.Children.Add(OverviewChip(
+            p.AutoReconnect ? L.Text("Auto-reconnect", "自动重连") : L.Text("Manual reconnect", "手动重连"),
+            p.AutoReconnect ? "Host" : "Neutral"));
+
+        if (p.UseTmux)
+        {
+            SelectedHostChips.Children.Add(OverviewChip($"tmux · {p.TmuxSession}", "Session"));
+        }
+    }
+
+    private Border OverviewChip(string text, string palette, string? glyph = null)
+    {
+        var background = ResolveThemeBrush($"Overview{palette}FillBrush", Color.FromArgb(16, 81, 90, 98), Color.FromArgb(32, 111, 121, 131));
+        var foreground = ResolveThemeBrush($"Overview{palette}ForegroundBrush", Color.FromArgb(255, 81, 89, 97), Color.FromArgb(255, 188, 196, 205));
+        var border = ResolveThemeBrush($"Overview{palette}BorderBrush", Color.FromArgb(40, 81, 90, 98), Color.FromArgb(56, 124, 135, 146));
+        UIElement content;
+        if (glyph is not null)
+        {
+            var stack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+            stack.Children.Add(new FontIcon { Glyph = glyph, FontSize = 9.5, Foreground = foreground });
+            stack.Children.Add(new TextBlock { Text = text, FontSize = 11, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = foreground });
+            content = stack;
+        }
+        else
+        {
+            content = new TextBlock { Text = text, FontSize = 11, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = foreground };
+        }
+        return new Border
+        {
+            Background = background,
+            BorderBrush = border,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(5),
+            Padding = new Thickness(7, 2.5, 7, 2.5),
+            Child = content
+        };
+    }
+
+    private void UpdateSelectedHostStatusBadge()
+    {
+        if (SelectedHostStatusPill is null) return;
+        var p = SelectedProfile;
+        if (p is null)
+        {
+            SelectedHostStatusPill.Visibility = Visibility.Collapsed;
+            return;
+        }
+        var tabs = FindTabsForProfile(p.Id);
+        ApplySelectedHostSessionStatus(tabs.Select(tab => ((TerminalPane)tab.Content).State).ToArray());
+    }
+
+    private void ApplySelectedHostSessionStatus(IReadOnlyCollection<SessionState> states)
+    {
+        var connected = states.Count(state => state == SessionState.Connected);
+        var state = ReduceSessionStates(states);
+        SelectedHostStatusPill.Visibility = Visibility.Visible;
+        var neutralForeground = ResolveThemeBrush("OverviewNeutralForegroundBrush", Color.FromArgb(255, 81, 89, 97), Color.FromArgb(255, 188, 196, 205));
+        var neutralFill = ResolveThemeBrush("OverviewNeutralFillBrush", Color.FromArgb(16, 81, 90, 98), Color.FromArgb(32, 111, 121, 131));
+        var subtleStroke = ResolveThemeBrush("OverviewNeutralBorderBrush", Color.FromArgb(40, 81, 90, 98), Color.FromArgb(56, 124, 135, 146));
+        if (connected > 0)
+        {
+            SelectedHostStatusText.Text = L.Text($"Connected ({connected})", $"已连接 ({connected})");
+            var foreground = ResolveThemeBrush("OverviewHostForegroundBrush", Color.FromArgb(255, 43, 97, 123), Color.FromArgb(255, 162, 208, 226));
+            SelectedHostStatusText.Foreground = foreground;
+            SelectedHostStatusDot.Fill = foreground;
+            SelectedHostStatusPill.Background = ResolveThemeBrush("OverviewHostFillBrush", Color.FromArgb(28, 81, 135, 165), Color.FromArgb(40, 78, 140, 167));
+            SelectedHostStatusPill.BorderBrush = ResolveThemeBrush("OverviewHostBorderBrush", Color.FromArgb(64, 93, 139, 165), Color.FromArgb(82, 107, 159, 181));
+            DetailConnectLabel.Text = L.Text("Open terminal", "打开终端");
+            DetailConnectIcon.Glyph = "\uE756";
+            DetailNewTabButton.Visibility = Visibility.Visible;
+        }
+        else if (states.Count > 0)
+        {
+            SelectedHostStatusText.Text = SessionStateLabel(state);
+            var foreground = state == SessionState.Disconnected ? neutralForeground : StateBrush(state);
+            SelectedHostStatusText.Foreground = foreground;
+            SelectedHostStatusDot.Fill = foreground;
+            SelectedHostStatusPill.Background = state == SessionState.Disconnected ? neutralFill : StateFillBrush(state);
+            SelectedHostStatusPill.BorderBrush = state == SessionState.Disconnected ? subtleStroke : foreground;
+            DetailConnectLabel.Text = L.Text("Open terminal", "打开终端");
+            DetailConnectIcon.Glyph = "\uE756";
+            DetailNewTabButton.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            SelectedHostStatusText.Text = L.Text("Not connected", "未连接");
+            SelectedHostStatusText.Foreground = neutralForeground;
+            SelectedHostStatusDot.Fill = neutralForeground;
+            SelectedHostStatusPill.Background = neutralFill;
+            SelectedHostStatusPill.BorderBrush = subtleStroke;
+            DetailConnectLabel.Text = L.Text("Connect", "连接");
+            DetailConnectIcon.Glyph = "\uE768";
+            DetailNewTabButton.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void UpdateOverviewStatusTiles()
+    {
+        if (OverviewHostsValue is null) return;
+        var hostCount = _allProfiles.Count;
+        var connected = _panes.Count(p => p.State == SessionState.Connected);
+        OverviewHostsValue.Text = connected > 0
+            ? L.Text($"{hostCount} {(hostCount == 1 ? "host" : "hosts")} · {connected} online", $"{hostCount} 台主机 · {connected} 台在线")
+            : L.Text($"{hostCount} saved {(hostCount == 1 ? "host" : "hosts")}", $"{hostCount} 台已保存主机");
+
+        OverviewVaultValue.Text = _vaultUsesMasterPassword
+            ? L.Text("AES-256-GCM · Master key", "AES-256-GCM · 主密码")
+            : L.Text("AES-256-GCM · DPAPI", "AES-256-GCM · DPAPI");
+
+        var modeLabel = App.Storage.Mode switch
+        {
+            "portable" => L.Text("Portable", "便携模式"),
+            "custom" => L.Text("Custom", "自定义目录"),
+            _ => App.Storage.IsDevelopment ? L.Text("Dev local", "开发隔离") : L.Text("Local", "本机存储")
+        };
+        OverviewProfileValue.Text = $"{App.Storage.ProfileName} · {modeLabel}";
     }
 
     private void UpdateQuickConnectCard()
@@ -241,23 +510,46 @@ public sealed partial class MainWindow : Window
 
     private void SearchBox_TextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
     { if (_loaded && args.Reason == AutoSuggestionBoxTextChangeReason.UserInput) RefreshProfiles(); }
-    private void ProfileList_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateSelection();
+
+    private void ProfileList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        UpdateSelection();
+        if (_syncingProfileSelection || !_loaded || SelectedProfile is not { } profile) return;
+        ActivateHostView(profile, cycleIfAlreadySelected: false);
+    }
 
     private void ProfileList_ItemClick(object sender, ItemClickEventArgs e)
     {
         if (e.ClickedItem is not ProfileRow row) return;
-        var matchingTabs = FindTabsForProfile(row.Profile.Id);
+        // Handles clicking an already-selected host (when SelectionChanged does not fire)
+        // or cycling between multiple open terminals for the same host.
+        if (ReferenceEquals(ProfileList.SelectedItem, row))
+            ActivateHostView(row.Profile, cycleIfAlreadySelected: true);
+    }
+
+    private void ActivateHostView(ConnectionProfile profile, bool cycleIfAlreadySelected)
+    {
+        var matchingTabs = FindTabsForProfile(profile.Id);
         if (matchingTabs.Count > 0)
         {
-            // Jump directly to an existing session for this host (or cycle if multiple).
-            var currentIndex = SessionTabs.SelectedItem is TabViewItem current ? matchingTabs.IndexOf(current) : -1;
-            var targetTab = currentIndex >= 0 && matchingTabs.Count > 1
-                ? matchingTabs[(currentIndex + 1) % matchingTabs.Count]
-                : matchingTabs.FirstOrDefault(t => (t.Content as TerminalPane)?.State == SessionState.Connected) ?? matchingTabs[0];
+            var currentTab = SessionTabs.SelectedItem as TabViewItem;
+            TabViewItem targetTab;
+            if (cycleIfAlreadySelected && !_showHomeExplicitly && currentTab is not null && matchingTabs.Count > 1 && matchingTabs.Contains(currentTab))
+                targetTab = matchingTabs[(matchingTabs.IndexOf(currentTab) + 1) % matchingTabs.Count];
+            else if (currentTab is not null && matchingTabs.Contains(currentTab))
+                targetTab = currentTab;
+            else
+                targetTab = matchingTabs.FirstOrDefault(t => (t.Content as TerminalPane)?.State == SessionState.Connected) ?? matchingTabs[0];
             _showHomeExplicitly = false;
             SessionTabs.SelectedItem = targetTab;
             UpdateSessionStatus();
             DispatcherQueue.TryEnqueue(() => SelectedTerminal?.FocusTerminal());
+        }
+        else
+        {
+            // No open session for this host: switch main area to Overview so the UI matches the selected host.
+            _showHomeExplicitly = true;
+            UpdateSessionStatus();
         }
     }
 
@@ -268,6 +560,43 @@ public sealed partial class MainWindow : Window
     }
 
     private async void Connect_Click(object sender, RoutedEventArgs e) { if (SelectedProfile is { } p) await OpenConnectionAsync(p); }
+
+    private async void DetailConnect_Click(object sender, RoutedEventArgs e)
+    {
+        if (SelectedProfile is not { } p) return;
+        var tabs = FindTabsForProfile(p.Id);
+        if (tabs.Count > 0)
+        {
+            ActivateHostView(p, cycleIfAlreadySelected: false);
+            return;
+        }
+        await OpenConnectionAsync(p);
+    }
+
+    private async void CopySelectedEndpoint_Click(object sender, RoutedEventArgs e)
+    {
+        if (SelectedProfile is not { } p) return;
+        try
+        {
+            var pkg = new DataPackage();
+            pkg.SetText($"{p.Username}@{p.Host}:{p.Port}");
+            Clipboard.SetContent(pkg);
+            CopyEndpointIcon.Glyph = "\uE73E";
+            await Task.Delay(1200);
+            if (!_windowClosed) CopyEndpointIcon.Glyph = "\uE8C8";
+        }
+        catch (Exception ex) { ShowError(ex.Message); }
+    }
+
+    private async void OverviewHostsTile_Click(object sender, RoutedEventArgs e)
+    {
+        if (_panes.Count > 0) ShowSessions_Click(sender, e);
+        else await EditProfileAsync(null);
+    }
+
+    private void OverviewVaultTile_Click(object sender, RoutedEventArgs e) => OpenSettings("storage");
+    private void OverviewProfileTile_Click(object sender, RoutedEventArgs e) => OpenSettings("storage");
+
     private async void AddProfile_Click(object sender, RoutedEventArgs e) => await EditProfileAsync(null);
     private async void EditProfile_Click(object sender, RoutedEventArgs e) { if (SelectedProfile is { } p) await EditProfileAsync(p); }
 
@@ -355,6 +684,7 @@ public sealed partial class MainWindow : Window
             action.Tag = profile;
             action.IsEnabled = profile is not null && !_closing && !_windowClosed;
         }
+        App.ApplyGuiFont(menu, _preferences);
     }
 
     private async void ConnectProfileContext_Click(object sender, RoutedEventArgs e)
@@ -421,6 +751,7 @@ public sealed partial class MainWindow : Window
             closeTab.IsEnabled = canAct;
             edit.IsEnabled = profile is not null && !_closing && !_windowClosed;
             delete.IsEnabled = profile is not null && !_closing && !_windowClosed;
+            App.ApplyGuiFont(menu, _preferences);
         };
         tab.ContextFlyout = menu;
     }
@@ -431,25 +762,32 @@ public sealed partial class MainWindow : Window
         _dialogOpen = true;
         try
         {
-            if (_windowClosed || _closing) return;
+            if (_windowClosed || _closing || !_profilesReady) return;
+            var windowToken = _windowLifetime.Token;
             SavedCredential? existingSecret = null;
+            ConnectionProfile? baseline = null;
             if (profile is not null)
             {
                 profile = _allProfiles.FirstOrDefault(p => p.Id == profile.Id);
                 if (profile is null) return;
-                existingSecret = await _credentialStore.GetAsync(profile.Id);
+                baseline = profile.Clone();
+                existingSecret = await _credentialStore.GetAsync(profile.Id).WaitAsync(windowToken);
             }
+            windowToken.ThrowIfCancellationRequested();
             var dialog = new ProfileDialog(WinRT.Interop.WindowNative.GetWindowHandle(this), profile, _preferences, existingSecret, _vault.ProtectionMode) { XamlRoot = Root.XamlRoot, RequestedTheme = Root.ActualTheme };
+            App.ApplyGuiFont(dialog, _preferences);
             if (await dialog.ShowAsync() != ContentDialogResult.Primary || dialog.Profile is not { } updated) return;
-            var proposed = _allProfiles.Where(p => p.Id != updated.Id).Append(updated).ToList();
-            await _profiles.SaveAsync(proposed);
-            if (dialog.SecretToSave is { } secret) await _credentialStore.SaveAsync(updated.Id, secret);
-            else if (dialog.ClearSavedSecret) await _credentialStore.RemoveAsync(updated.Id);
+            var proposed = await _profileRepository.UpsertAsync(updated, dialog.SecretToSave, baseline, windowToken);
             _allProfiles.Clear(); _allProfiles.AddRange(proposed);
+            if (_closing || _windowClosed) return;
             RefreshProfiles(updated.Id);
             ShowNotice(L.Text("Connection saved (encrypted)", "连接已加密保存"), L.Text($"{updated.Name} · Click its Connect button or double-click in the sidebar.", $"{updated.Name} · 点击右侧连接按钮或双击主机即可连接。"), InfoBarSeverity.Success);
         }
-        catch (Exception ex) { ShowError(L.Text($"Could not save the connection: {ex.Message}", $"保存失败：{ex.Message}")); }
+        catch (Exception ex)
+        {
+            if (await ReloadProfilesAfterMutationFailureAsync(ex) && !_closing && !_windowClosed)
+                ShowError(L.Text($"Could not save the connection: {ex.Message}", $"保存失败：{ex.Message}"));
+        }
         finally { _dialogOpen = false; _dialogGate.Release(); }
     }
 
@@ -464,37 +802,47 @@ public sealed partial class MainWindow : Window
         _dialogOpen = true;
         try
         {
-            if (_windowClosed || _closing) return;
+            if (_windowClosed || _closing || !_profilesReady) return;
+            var windowToken = _windowLifetime.Token;
             var current = _allProfiles.FirstOrDefault(p => p.Id == profile.Id);
             if (current is null) return;
+            var baseline = current.Clone();
             var dialog = new ContentDialog { Title = L.Text("Delete connection", "删除连接"), Content = L.Text($"Delete the saved profile and any encrypted credentials for {current.Name}? Open sessions will keep running.", $"删除「{current.Name}」的加密配置及已保存凭据？已打开的会话会继续运行。"), PrimaryButtonText = L.Text("Delete", "删除"), CloseButtonText = L.Text("Cancel", "取消"), DefaultButton = ContentDialogButton.Close, XamlRoot = Root.XamlRoot, RequestedTheme = Root.ActualTheme };
+            App.ApplyGuiFont(dialog, _preferences);
             // Hold the same gate as Edit through persistence and list refresh.
             // Otherwise an editor can reopen a profile while its delete is saving.
             if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
-            var proposed = _allProfiles.Where(x => x.Id != profile.Id).ToList();
-            await _profiles.SaveAsync(proposed);
-            await _credentialStore.RemoveAsync(profile.Id);
+            var proposed = await _profileRepository.DeleteAsync(profile.Id, baseline, windowToken);
             _allProfiles.Clear(); _allProfiles.AddRange(proposed);
-            RefreshProfiles();
+            if (!_closing && !_windowClosed) RefreshProfiles();
         }
-        catch (Exception ex) { ShowError(ex.Message); }
+        catch (Exception ex)
+        {
+            if (await ReloadProfilesAfterMutationFailureAsync(ex) && !_closing && !_windowClosed) ShowError(ex.Message);
+        }
         finally { _dialogOpen = false; _dialogGate.Release(); }
     }
 
-    private async Task OpenConnectionAsync(ConnectionProfile profile, bool forcePrompt = false, string? promptHint = null)
+    private Task OpenConnectionAsync(ConnectionProfile profile, bool forcePrompt = false, string? promptHint = null) =>
+        _closing || _windowClosed || !_profilesReady ? Task.CompletedTask :
+        OpenConnectionCoreAsync(profile, _windowLifetime.Token, _credentialStore.GetAsync, forcePrompt, promptHint);
+
+    private async Task OpenConnectionCoreAsync(ConnectionProfile profile, CancellationToken windowToken,
+        Func<string, Task<SavedCredential?>> readCredential, bool forcePrompt = false, string? promptHint = null)
     {
         try
         {
-            var saved = await _credentialStore.GetAsync(profile.Id);
+            profile = profile.Clone();
+            windowToken.ThrowIfCancellationRequested();
+            var saved = await readCredential(profile.Id).WaitAsync(windowToken);
             Credentials? credentials = null;
-            var usedSaved = false;
+            var saveAfterConnect = false;
 
             if (!forcePrompt && saved is not null)
             {
                 if (profile.Authentication == AuthenticationKind.Password && !string.IsNullOrEmpty(saved.Password))
                 {
                     credentials = new Credentials(saved.Password, "");
-                    usedSaved = true;
                 }
                 else if (profile.Authentication == AuthenticationKind.PrivateKey)
                 {
@@ -505,7 +853,6 @@ public sealed partial class MainWindow : Window
                     if (hasKeySource && (!string.IsNullOrEmpty(saved.KeyPassphrase) || (profile.HasVaultPrivateKey && !keyNeedsPassphrase)))
                     {
                         credentials = new Credentials("", saved.KeyPassphrase, keyContent);
-                        usedSaved = true;
                     }
                 }
             }
@@ -537,44 +884,28 @@ public sealed partial class MainWindow : Window
                 });
                 var prompt = new ContentDialog { Title = L.Text($"Connect to {profile.Name}", $"连接到 {profile.Name}"), Content = content, PrimaryButtonText = L.Text("Connect", "连接"), CloseButtonText = L.Text("Cancel", "取消"), DefaultButton = ContentDialogButton.Primary };
                 prompt.Opened += (_, _) => secret.Focus(FocusState.Programmatic);
-                if (await ShowDialogAsync(prompt) != ContentDialogResult.Primary) return;
+                if (await ShowDialogAsync(prompt, windowToken) != ContentDialogResult.Primary) return;
+                windowToken.ThrowIfCancellationRequested();
 
                 var existingKeyContent = saved?.PrivateKeyContent ?? "";
                 credentials = profile.Authentication == AuthenticationKind.Password
                     ? new Credentials(secret.Password, "")
                     : new Credentials("", secret.Password, existingKeyContent);
-                var shouldSave = remember.IsChecked == true;
+                saveAfterConnect = remember.IsChecked == true;
                 secret.Password = "";
-
-                if (shouldSave)
-                {
-                    var updatedSecret = profile.Authentication == AuthenticationKind.Password
-                        ? new SavedCredential(credentials.Password, "")
-                        : new SavedCredential("", credentials.KeyPassphrase, existingKeyContent);
-                    if (updatedSecret.HasAnySecret)
-                    {
-                        await _credentialStore.SaveAsync(profile.Id, updatedSecret);
-                        var liveProfile = _allProfiles.FirstOrDefault(p => p.Id == profile.Id);
-                        if (liveProfile is not null && !liveProfile.HasSavedCredential)
-                        {
-                            liveProfile.HasSavedCredential = true;
-                            await _profiles.SaveAsync(_allProfiles);
-                            RefreshProfiles(profile.Id);
-                        }
-                    }
-                }
             }
 
             // Freeze settings for an open tab; editing a saved profile affects future sessions.
+            windowToken.ThrowIfCancellationRequested();
             var snapshot = JsonSerializer.Deserialize<ConnectionProfile>(JsonSerializer.Serialize(profile))!;
-            var terminal = new TerminalPane(snapshot, credentials, _knownHosts, ConfirmHostKeyAsync, ShowDialogAsync, CanTerminalClaimFocus);
+            var terminal = new TerminalPane(snapshot, credentials, _knownHosts, ConfirmHostKeyAsync, ShowDialogAsync, CanTerminalClaimFocus, RecoverTerminalAuthenticationAsync);
             var tab = new TabViewItem { Content = terminal, IsClosable = true };
             AttachTabContextMenu(tab);
             terminal.CloseRequested += async () => await CloseTabAsync(tab);
             terminal.StatusChanged += (state, message) =>
             {
                 UpdateTabHeader(tab);
-                ToolTipService.SetToolTip(tab, $"{snapshot.Username}@{snapshot.Host}:{snapshot.Port}\n{message}");
+                ToolTipService.SetToolTip(tab, $"{terminal.Profile.Username}@{terminal.Profile.Host}:{terminal.Profile.Port}\n{message}");
                 UpdateSessionStatus();
             };
             terminal.Error += ShowError;
@@ -585,28 +916,184 @@ public sealed partial class MainWindow : Window
             SessionTabs.SelectedItem = tab;
             UpdateAllTabHeaders();
             _showHomeExplicitly = false;
+            SyncSidebarSelectionToActiveTab();
             DismissNotice();
             UpdateSessionStatus();
-            try
-            {
-                await terminal.ConnectAsync();
-            }
-            catch (SshSessionException ex) when (usedSaved && ex.InnerException is Renci.SshNet.Common.SshAuthenticationException or Renci.SshNet.Common.SshPassPhraseNullOrEmptyException)
-            {
-                SessionTabs.TabItems.Remove(tab);
-                _panes.Remove(terminal);
-                UpdateSessionStatus();
-                await terminal.DisposeAsync();
-                await OpenConnectionAsync(profile, forcePrompt: true, promptHint: L.Text("Saved credentials were rejected or a key passphrase is required. Enter updated credentials:", "已保存的凭据验证失败或私钥需要口令，请重新输入："));
-            }
+            await terminal.ConnectAsync().WaitAsync(windowToken);
+            if (saveAfterConnect && _panes.Contains(terminal) && terminal.State == SessionState.Connected)
+                await SaveTerminalAuthenticationAsync(snapshot, credentials, windowToken, profile,
+                    () => _panes.Contains(terminal) && terminal.State == SessionState.Connected);
         }
         catch (OperationCanceledException) { }
-        catch (Exception ex) { ShowError(L.Text($"Connection failed: {ex.Message}", $"连接失败：{ex.Message}")); }
+        catch (Exception ex) { if (!windowToken.IsCancellationRequested) ShowError(L.Text($"Connection failed: {ex.Message}", $"连接失败：{ex.Message}")); }
     }
 
     private bool CanTerminalClaimFocus() =>
-        !_dialogOpen && !_closing && !_windowClosed && !_hiddenToTray &&
+        !_dialogOpen && !_closing && !_windowClosed && !_hiddenToTray && !_minimizedToTaskbar &&
         SettingsHost.Visibility != Visibility.Visible && SessionsView.Visibility == Visibility.Visible;
+
+    private async Task<TerminalAuthentication?> RecoverTerminalAuthenticationAsync(TerminalPane terminal, Exception failure, CancellationToken ct)
+    {
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, _windowLifetime.Token);
+        var token = lifetime.Token;
+        token.ThrowIfCancellationRequested();
+        var profile = terminal.Profile.Clone();
+        var savedBaseline = _allProfiles.FirstOrDefault(saved => saved.Id == profile.Id)?.Clone();
+        var previousCredentials = terminal.CurrentCredentials;
+        var username = new TextBox { Name = "AuthUsername", Header = L.Text("Username", "用户名"), Text = profile.Username };
+        var method = new ComboBox { Name = "AuthMethod", Header = L.Text("Authentication", "身份验证"), HorizontalAlignment = HorizontalAlignment.Stretch };
+        method.Items.Add(L.Text("Password", "密码"));
+        method.Items.Add(L.Text("Private key", "SSH 私钥"));
+        method.SelectedIndex = profile.Authentication == AuthenticationKind.PrivateKey ? 1 : 0;
+        var secret = new PasswordBox { Name = "AuthSecret", Header = L.Text("Password", "密码") };
+        var keyPath = new TextBox { Name = "AuthKeyPath", Header = L.Text("Private key file path", "私钥文件路径"), Text = profile.PrivateKeyPath, MinWidth = 320 };
+        var storedKey = new CheckBox
+        {
+            Name = "AuthUseStoredKey", Content = L.Text("Use the imported encrypted key", "使用已导入的加密私钥"),
+            Visibility = string.IsNullOrEmpty(previousCredentials.PrivateKeyContent) ? Visibility.Collapsed : Visibility.Visible,
+            IsChecked = !string.IsNullOrEmpty(previousCredentials.PrivateKeyContent)
+        };
+        var browse = new Button { Content = L.Text("Choose a different key…", "选择其他私钥…") };
+        browse.Click += async (_, _) =>
+        {
+            try
+            {
+                var picker = new Windows.Storage.Pickers.FileOpenPicker();
+                WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+                picker.FileTypeFilter.Add("*");
+                var file = await picker.PickSingleFileAsync();
+                if (file is not null) { keyPath.Text = file.Path; storedKey.IsChecked = false; }
+            }
+            catch (Exception ex) { ShowError(ex.Message); }
+        };
+        var keyOptions = new StackPanel { Spacing = 8 };
+        keyOptions.Children.Add(storedKey);
+        keyOptions.Children.Add(keyPath);
+        keyOptions.Children.Add(browse);
+        void UpdateAuthenticationControls()
+        {
+            var isKey = method.SelectedIndex == 1;
+            keyOptions.Visibility = isKey ? Visibility.Visible : Visibility.Collapsed;
+            keyPath.IsEnabled = storedKey.IsChecked != true;
+            secret.Header = isKey ? L.Text("Key passphrase (blank for an unencrypted key)", "私钥口令（未加密私钥可留空）") : L.Text("Password", "密码");
+        }
+        method.SelectionChanged += (_, _) => UpdateAuthenticationControls();
+        storedKey.Checked += (_, _) => UpdateAuthenticationControls();
+        storedKey.Unchecked += (_, _) => UpdateAuthenticationControls();
+        UpdateAuthenticationControls();
+        var remember = new CheckBox { Name = "AuthRemember", Content = L.Text("Save these details after a successful connection", "连接成功后保存这些设置与凭据") };
+        var error = new TextBlock { Name = "AuthError", TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed, Foreground = StateBrush(SessionState.Faulted) };
+        var content = new StackPanel { Spacing = 12 };
+        content.Children.Add(new TextBlock
+        {
+            Text = L.Text("Authentication failed. Update the credentials for this terminal, then reconnect.", "身份验证失败。请更新当前终端的凭据后重新连接。"),
+            TextWrapping = TextWrapping.Wrap
+        });
+        content.Children.Add(new TextBlock { Text = $"{profile.Host}:{profile.Port}", TextWrapping = TextWrapping.Wrap });
+        content.Children.Add(username); content.Children.Add(method); content.Children.Add(keyOptions); content.Children.Add(secret);
+        content.Children.Add(remember); content.Children.Add(error);
+        var dialog = new ContentDialog
+        {
+            Name = "AuthenticationRecoveryDialog", Title = L.Text("Update authentication", "更新身份验证"),
+            Content = new ScrollViewer { Content = content, MaxHeight = 580 },
+            PrimaryButtonText = L.Text("Reconnect", "重新连接"), CloseButtonText = L.Text("Cancel", "取消"), DefaultButton = ContentDialogButton.Primary
+        };
+        ConnectionProfile? updated = null;
+        Credentials? credentials = null;
+        dialog.PrimaryButtonClick += (_, args) =>
+        {
+            var proposed = profile.Clone();
+            proposed.Username = username.Text.Trim();
+            proposed.Authentication = method.SelectedIndex == 1 ? AuthenticationKind.PrivateKey : AuthenticationKind.Password;
+            var useStoredKey = proposed.Authentication == AuthenticationKind.PrivateKey && storedKey.IsChecked == true;
+            proposed.PrivateKeyPath = proposed.Authentication == AuthenticationKind.PrivateKey && !useStoredKey ? keyPath.Text.Trim() : "";
+            proposed.HasVaultPrivateKey = useStoredKey;
+            var validation = proposed.Validate();
+            if (validation is not null)
+            {
+                error.Text = validation; error.Visibility = Visibility.Visible; args.Cancel = true; return;
+            }
+            updated = proposed;
+            credentials = proposed.Authentication == AuthenticationKind.Password
+                ? new Credentials(secret.Password, "")
+                : new Credentials("", secret.Password, useStoredKey ? previousCredentials.PrivateKeyContent : "");
+        };
+        try
+        {
+            if (await ShowDialogAsync(dialog, token) != ContentDialogResult.Primary || updated is null || credentials is null) return null;
+            token.ThrowIfCancellationRequested();
+            var savedProfile = updated;
+            var savedCredentials = credentials;
+            return new(savedProfile, savedCredentials, remember.IsChecked == true
+                ? () => SaveTerminalAuthenticationAsync(savedProfile, savedCredentials, ct, savedBaseline,
+                    () => _panes.Contains(terminal) && terminal.State == SessionState.Connected) : null);
+        }
+        finally { secret.Password = ""; }
+    }
+
+    private async Task SaveTerminalAuthenticationAsync(ConnectionProfile snapshot, Credentials credentials, CancellationToken ct,
+        ConnectionProfile? baseline, Func<bool> canSave)
+    {
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, _windowLifetime.Token);
+        var token = lifetime.Token;
+        await _dialogGate.WaitAsync(token);
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            if (!canSave()) return;
+            var current = _allProfiles.FirstOrDefault(profile => profile.Id == snapshot.Id);
+            if (current is null || current.Host != snapshot.Host || current.Port != snapshot.Port)
+                return; // A deleted or repointed saved host cannot receive credentials from an older open tab.
+            if (baseline is null || current.Username != baseline.Username || current.Authentication != baseline.Authentication ||
+                current.PrivateKeyPath != baseline.PrivateKeyPath || current.HasVaultPrivateKey != baseline.HasVaultPrivateKey)
+                throw new InvalidOperationException(L.Text("This host's authentication settings changed while reconnecting. Edit the saved host again to keep the new credentials.",
+                    "重连期间此主机的身份验证设置已更改。请重新编辑主机后保存新凭据。"));
+            var saved = new SavedCredential(credentials.Password, credentials.KeyPassphrase, credentials.PrivateKeyContent);
+            var updated = current.Clone();
+            updated.Username = snapshot.Username;
+            updated.Authentication = snapshot.Authentication;
+            updated.PrivateKeyPath = snapshot.PrivateKeyPath;
+            updated.HasVaultPrivateKey = snapshot.HasVaultPrivateKey;
+            updated.HasSavedCredential = saved.HasAnySecret;
+            var proposed = await _profileRepository.UpsertAsync(updated, saved.HasAnySecret ? saved : null, current.Clone(), token);
+            _allProfiles.Clear(); _allProfiles.AddRange(proposed);
+            if (!_closing && !_windowClosed) RefreshProfiles(updated.Id);
+            token.ThrowIfCancellationRequested();
+        }
+        catch (Exception ex)
+        {
+            if (!await ReloadProfilesAfterMutationFailureAsync(ex))
+                throw new IOException(Notice.Message, ex);
+            throw;
+        }
+        finally { _dialogGate.Release(); }
+    }
+
+    private async Task<bool> ReloadProfilesAfterMutationFailureAsync(Exception original)
+    {
+        if (_windowClosed || _closing) return true;
+        try
+        {
+            var profiles = await _profileRepository.LoadAsync();
+            _allProfiles.Clear(); _allProfiles.AddRange(profiles);
+            if (_closing || _windowClosed) return true;
+            SetWorkspaceReady(true);
+            RefreshProfiles();
+            return true;
+        }
+        catch (Exception recovery)
+        {
+            if (_closing || _windowClosed) return true;
+            SetWorkspaceReady(false);
+            ShowError(L.Text($"Configuration recovery is pending. Close programs holding configuration files, then retry. {recovery.Message}",
+                $"配置恢复尚未完成。请关闭占用配置文件的程序后重试。{recovery.Message}"));
+            var retry = new Button { Content = L.Text("Retry", "重试") };
+            retry.Click += async (_, _) => await LoadWorkspaceAsync();
+            Notice.ActionButton = retry;
+            App.LogException(new AggregateException(original, recovery));
+            return false;
+        }
+    }
 
     private void UpdateAllTabHeaders()
     {
@@ -632,6 +1119,8 @@ public sealed partial class MainWindow : Window
             Fill = StateBrush(state),
             VerticalAlignment = VerticalAlignment.Center
         };
+        if (IsHighContrast && selected)
+            dot.Fill = ResolveThemeBrush("TabViewItemHeaderForegroundSelected", Colors.Black, Colors.White);
         var title = new TextBlock
         {
             Text = pane.Profile.Name,
@@ -656,14 +1145,26 @@ public sealed partial class MainWindow : Window
         };
         Grid.SetRow(accentBar, 1);
         grid.Children.Add(accentBar);
+        App.ApplyGuiFont(grid, _preferences);
 
         tab.IconSource = null;
         tab.Header = grid;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(tab, pane.Profile.Name);
     }
 
-    private Brush StateBrush(SessionState state)
+    private Brush StateBrush(SessionState state, bool? highContrast = null)
     {
+        if (highContrast ?? IsHighContrast)
+        {
+            var key = state switch
+            {
+                SessionState.Connected => "StatusConnectedBrush",
+                SessionState.Connecting or SessionState.Reconnecting => "StatusConnectingBrush",
+                SessionState.Faulted => "StatusErrorBrush",
+                _ => "StatusIdleBrush"
+            };
+            return ResolveThemeBrush(key, Colors.Black, Colors.White, highContrast: true);
+        }
         var light = Root.ActualTheme == ElementTheme.Light;
         var color = state switch
         {
@@ -675,8 +1176,19 @@ public sealed partial class MainWindow : Window
         return new SolidColorBrush(color);
     }
 
-    private Brush StateFillBrush(SessionState state)
+    private Brush StateFillBrush(SessionState state, bool? highContrast = null)
     {
+        if (highContrast ?? IsHighContrast)
+        {
+            var key = state switch
+            {
+                SessionState.Connected => "StatusConnectedFillBrush",
+                SessionState.Connecting or SessionState.Reconnecting => "StatusConnectingFillBrush",
+                SessionState.Faulted => "StatusErrorFillBrush",
+                _ => "StatusIdleFillBrush"
+            };
+            return ResolveThemeBrush(key, Colors.White, Colors.Black, highContrast: true);
+        }
         var light = Root.ActualTheme == ElementTheme.Light;
         var color = state switch
         {
@@ -720,6 +1232,7 @@ public sealed partial class MainWindow : Window
             if (_windowClosed || _closing) return ContentDialogResult.None;
             dialog.XamlRoot = Root.XamlRoot;
             dialog.RequestedTheme = Root.ActualTheme;
+            App.ApplyGuiFont(dialog, _preferences);
             ct.ThrowIfCancellationRequested();
             using var cancel = ct.Register(() => DispatcherQueue.TryEnqueue(dialog.Hide));
             return await dialog.ShowAsync();
@@ -756,6 +1269,7 @@ public sealed partial class MainWindow : Window
         var overview = new MenuFlyoutItem { Text = L.Text("Workspace overview", "工作台概览"), Icon = new FontIcon { Glyph = "\uE80F" } };
         overview.Click += (_, _) => { _showHomeExplicitly = true; UpdateSessionStatus(); };
         menu.Items.Add(overview);
+        menu.Opening += (_, _) => App.ApplyGuiFont(menu, _preferences);
         return menu;
     }
 
@@ -774,8 +1288,9 @@ public sealed partial class MainWindow : Window
     private void SessionTabs_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         UpdateAllTabHeaders();
+        if (!_showHomeExplicitly && e.RemovedItems.Count > 0) SyncSidebarSelectionToActiveTab();
         UpdateSessionStatus();
-        if (SelectedTerminal is { } terminal)
+        if (!_showHomeExplicitly && SelectedTerminal is { } terminal)
         {
             terminal.PlaySwitchTransition();
             DispatcherQueue.TryEnqueue(() => terminal.FocusTerminal());
@@ -845,6 +1360,8 @@ public sealed partial class MainWindow : Window
         }
 
         SyncProfileRowStates();
+        UpdateSelectedHostStatusBadge();
+        UpdateOverviewStatusTiles();
         UpdateQuickConnectCard();
         UpdateActivePane();
     }
@@ -858,18 +1375,36 @@ public sealed partial class MainWindow : Window
     {
         var matching = _panes.Where(p => p.Profile.Id == row.Profile.Id).ToArray();
         var active = matching.Count(p => p.State is SessionState.Connected or SessionState.Connecting or SessionState.Reconnecting);
-        var best = matching.Any(p => p.State == SessionState.Connected) ? SessionState.Connected
-            : matching.Any(p => p.State is SessionState.Connecting or SessionState.Reconnecting) ? SessionState.Connecting
-            : matching.Any(p => p.State == SessionState.Faulted) ? SessionState.Faulted
-            : SessionState.Disconnected;
+        var best = ReduceSessionStates(matching.Select(pane => pane.State));
         var (hostFg, hostFill, hostBorder) = HostAccentPalette(row.Profile);
         var (authFg, authFill) = AuthTagPalette(row.Profile.Authentication);
         row.UpdateSession(matching.Length, active, best, StateBrush(best), StateFillBrush(best),
             hostFg, hostFill, hostBorder, authFg, authFill);
     }
 
-    private (Brush Foreground, Brush Fill, Brush Border) HostAccentPalette(ConnectionProfile profile)
+    private static SessionState ReduceSessionStates(IEnumerable<SessionState> states)
     {
+        var current = states.ToArray();
+        foreach (var candidate in new[] { SessionState.Connected, SessionState.Reconnecting, SessionState.Connecting, SessionState.Faulted })
+            if (current.Contains(candidate)) return candidate;
+        return SessionState.Disconnected;
+    }
+
+    private static string SessionStateLabel(SessionState state) => state switch
+    {
+        SessionState.Connected => L.Text("Connected", "已连接"),
+        SessionState.Connecting => L.Text("Connecting", "连接中"),
+        SessionState.Reconnecting => L.Text("Reconnecting", "重连中"),
+        SessionState.Faulted => L.Text("Failed", "失败"),
+        _ => L.Text("Disconnected", "已断开")
+    };
+
+    private (Brush Foreground, Brush Fill, Brush Border) HostAccentPalette(ConnectionProfile profile, bool? highContrast = null)
+    {
+        if (highContrast ?? IsHighContrast)
+            return (ResolveThemeBrush("SkyAccentBrush", Colors.Black, Colors.White, highContrast: true),
+                ResolveThemeBrush("SkySubtleBrush", Colors.White, Colors.Black, highContrast: true),
+                ResolveThemeBrush("SkyBorderBrush", Colors.Black, Colors.White, highContrast: true));
         var light = Root.ActualTheme == ElementTheme.Light;
         var darkColors = new[]
         {
@@ -901,8 +1436,11 @@ public sealed partial class MainWindow : Window
         );
     }
 
-    private (Brush Foreground, Brush Fill) AuthTagPalette(AuthenticationKind kind)
+    private (Brush Foreground, Brush Fill) AuthTagPalette(AuthenticationKind kind, bool? highContrast = null)
     {
+        if (highContrast ?? IsHighContrast)
+            return (ResolveThemeBrush("VaultBadgeForegroundBrush", Colors.Black, Colors.White, highContrast: true),
+                ResolveThemeBrush("VaultBadgeFillBrush", Colors.White, Colors.Black, highContrast: true));
         var light = Root.ActualTheme == ElementTheme.Light;
         var c = kind == AuthenticationKind.PrivateKey
             ? (light ? Color.FromArgb(255, 180, 83, 9) : Color.FromArgb(255, 252, 211, 77))
@@ -917,7 +1455,7 @@ public sealed partial class MainWindow : Window
 
     private void UpdateActivePane()
     {
-        var sessionsVisible = SessionsView.Visibility == Visibility.Visible && SettingsHost.Visibility != Visibility.Visible && !_hiddenToTray;
+        var sessionsVisible = SessionsView.Visibility == Visibility.Visible && SettingsHost.Visibility != Visibility.Visible && !_hiddenToTray && !_minimizedToTaskbar;
         foreach (var pane in _panes)
             pane.SetActive(sessionsVisible && ReferenceEquals(pane, SelectedTerminal));
     }
@@ -925,11 +1463,13 @@ public sealed partial class MainWindow : Window
     private void Settings_Click(object sender, RoutedEventArgs e) => OpenSettings();
     private void SettingsBack_Click(object sender, RoutedEventArgs e) => CloseSettings();
 
-    private void OpenSettings()
+    private void OpenSettings(string? section = null)
     {
-        if (_closing || _windowClosed) return;
+        if (_closing || _windowClosed || !_profilesReady) return;
         _settingsPane ??= new SettingsPane(_preferences, App.Storage, _vault, _credentialStore, SavePreferencesAsync, CloseSettings, ShowDialogAsync, OnVaultChangedAsync);
         _settingsPane.Update(_preferences);
+        App.ApplyGuiFont(_settingsPane, _preferences);
+        if (!string.IsNullOrEmpty(section)) _settingsPane.SelectSection(section);
         if (SettingsHost.Children.Count == 0) SettingsHost.Children.Add(_settingsPane);
         SettingsHost.Visibility = Visibility.Visible;
         WorkspaceView.Visibility = Visibility.Collapsed;
@@ -941,23 +1481,19 @@ public sealed partial class MainWindow : Window
 
     private async Task OnVaultChangedAsync()
     {
-        UpdateVaultBadge();
-        var secretCount = await _credentialStore.CountAsync();
-        if (secretCount == 0 && _allProfiles.Any(p => p.HasSavedCredential || p.HasVaultPrivateKey))
+        await _dialogGate.WaitAsync(_windowLifetime.Token);
+        try
         {
-            foreach (var p in _allProfiles)
+            var profiles = await _profileRepository.LoadAsync(_windowLifetime.Token);
+            _allProfiles.Clear(); _allProfiles.AddRange(profiles);
+            if (!_closing && !_windowClosed)
             {
-                p.HasSavedCredential = false;
-                if (p.HasVaultPrivateKey && string.IsNullOrWhiteSpace(p.PrivateKeyPath))
-                {
-                    p.HasVaultPrivateKey = false;
-                    p.Authentication = AuthenticationKind.Password;
-                }
+                UpdateVaultBadge();
+                RefreshProfiles();
             }
-            try { await _profiles.SaveAsync(_allProfiles); }
-            catch (Exception ex) { App.LogException(ex); }
-            RefreshProfiles();
         }
+        catch (Exception ex) { await ReloadProfilesAfterMutationFailureAsync(ex); throw; }
+        finally { _dialogGate.Release(); }
     }
 
     private void CloseSettings()
@@ -981,15 +1517,18 @@ public sealed partial class MainWindow : Window
             if (preferences.KeepInTray && !EnsureTray())
                 throw new InvalidOperationException(L.Text("The notification icon is unavailable. Keep the window on the taskbar and try again.", "托盘图标不可用。请保留任务栏窗口后重试。"));
             await App.PreferenceStore.SaveAsync(preferences);
+            var fontChanged = _preferences.GuiFontFamily != preferences.GuiFontFamily;
             _preferences = preferences;
             App.AcceptPreferences(preferences);
             ApplyPreferences();
+            if (fontChanged) App.LogDiagnostic($"GUI font preference saved: choice={preferences.GuiFontFamily}");
         }
         finally { _preferencesGate.Release(); }
     }
 
     private void ApplyPreferences()
     {
+        App.UpdateGuiFontResources(_preferences);
         Root.RequestedTheme = _preferences.Theme switch { "light" => ElementTheme.Light, "system" => ElementTheme.Default, _ => ElementTheme.Dark };
         UpdateAppearance();
     }
@@ -1004,7 +1543,10 @@ public sealed partial class MainWindow : Window
         }
         UpdateAllTabHeaders();
         SyncProfileRowStates();
+        UpdateSelection();
+        UpdateOverviewStatusTiles();
         ApplyTitleBarTheme();
+        App.ApplyGuiFont(Root, _preferences);
     }
 
     private bool EnsureTray()
@@ -1040,24 +1582,32 @@ public sealed partial class MainWindow : Window
     {
         if (_windowClosed || _closing) return;
         _hiddenToTray = false;
-        UpdateActivePane();
+        _minimizedToTaskbar = false;
         if (AppWindow.Presenter is OverlappedPresenter presenter && presenter.State == OverlappedPresenterState.Minimized) presenter.Restore();
         AppWindow.Show();
         Activate();
+        UpdateActivePane();
+        if (SessionsView.Visibility == Visibility.Visible && SettingsHost.Visibility != Visibility.Visible && !_dialogOpen)
+            DispatcherQueue.TryEnqueue(() => SelectedTerminal?.FocusTerminal());
     }
 
     private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
     {
         if (!_loaded || _closing || _hiddenToTray) return;
-        if (_preferences.KeepInTray && sender.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized }) HideToTray();
+        var minimized = sender.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized };
+        if (minimized == _minimizedToTaskbar) return;
+        _minimizedToTaskbar = minimized;
+        UpdateActivePane();
+        if (!minimized && SessionsView.Visibility == Visibility.Visible && SettingsHost.Visibility != Visibility.Visible && !_dialogOpen)
+            DispatcherQueue.TryEnqueue(() => SelectedTerminal?.FocusTerminal());
     }
 
     private void ApplyTitleBarTheme()
     {
         AppWindow.TitleBar.ButtonBackgroundColor = Colors.Transparent;
         AppWindow.TitleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
-        AppWindow.TitleBar.ButtonForegroundColor = Root.ActualTheme == ElementTheme.Light ? Colors.Black : Colors.White;
-        AppWindow.TitleBar.ButtonHoverBackgroundColor = Root.ActualTheme == ElementTheme.Light ? ColorHelper.FromArgb(35, 0, 0, 0) : ColorHelper.FromArgb(35, 255, 255, 255);
+        AppWindow.TitleBar.ButtonForegroundColor = IsHighContrast ? null : Root.ActualTheme == ElementTheme.Light ? Colors.Black : Colors.White;
+        AppWindow.TitleBar.ButtonHoverBackgroundColor = IsHighContrast ? null : Root.ActualTheme == ElementTheme.Light ? ColorHelper.FromArgb(35, 0, 0, 0) : ColorHelper.FromArgb(35, 255, 255, 255);
     }
 
     private void ShowError(string message) => ShowNotice(L.Text("Attention needed", "需要注意"), message, InfoBarSeverity.Error);
@@ -1075,6 +1625,7 @@ public sealed partial class MainWindow : Window
     {
         Notice.IsOpen = false;
         Notice.Visibility = Visibility.Collapsed;
+        Notice.ActionButton = null;
     }
 
     private void Notice_Closed(InfoBar sender, InfoBarClosedEventArgs args) => Notice.Visibility = Visibility.Collapsed;
@@ -1095,10 +1646,11 @@ public sealed partial class MainWindow : Window
             if (!_exitRequested && _preferences.KeepInTray) { HideToTray(); return; }
             if (_preferences.ConfirmOnExit && _panes.Any(p => p.State is SessionState.Connected or SessionState.Connecting or SessionState.Reconnecting))
             {
-                var dialog = new ContentDialog { Title = L.Text("Close workspace", "关闭工作空间"), Content = L.Text("All SSH connections will close. Remote programs may end with the connection unless they are running in tmux.", "所有 SSH 连接将断开。未启用 tmux 的远端程序可能随连接结束。"), PrimaryButtonText = L.Text("Disconnect and exit", "断开并退出"), CloseButtonText = L.Text("Cancel", "取消"), DefaultButton = ContentDialogButton.Close };
+                var dialog = new ContentDialog { Title = L.Text("Close workspace", "关闭工作空间"), Content = L.Text("All SSH connections will close. Remote programs may end unless they are running in tmux.", "所有 SSH 连接将断开。未启用 tmux 的远端程序可能随连接结束。"), PrimaryButtonText = L.Text("Disconnect and exit", "断开并退出"), CloseButtonText = L.Text("Cancel", "取消"), DefaultButton = ContentDialogButton.Close };
                 if (await ShowDialogAsync(dialog) != ContentDialogResult.Primary) { _exitRequested = false; return; }
             }
             _closing = true;
+            _windowLifetime.Cancel();
             if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Restored })
             {
                 try { await SavePreferencesAsync(_preferences with { WindowWidth = Math.Clamp(AppWindow.Size.Width, 800, 7680), WindowHeight = Math.Clamp(AppWindow.Size.Height, 500, 4320) }); }
@@ -1109,7 +1661,13 @@ public sealed partial class MainWindow : Window
             _allowClose = true;
             Close();
         }
-        catch (Exception ex) { _closing = false; _exitRequested = false; _allowClose = false; ShowError(L.Text($"Could not close connections: {ex.Message}", $"关闭连接失败：{ex.Message}")); }
+        catch (Exception ex)
+        {
+            _closing = false; _exitRequested = false; _allowClose = false;
+            _windowLifetime.Dispose();
+            _windowLifetime = new();
+            ShowError(L.Text($"Could not close connections: {ex.Message}", $"关闭连接失败：{ex.Message}"));
+        }
         finally { _closePromptPending = false; }
     }
 
@@ -1187,14 +1745,7 @@ public sealed partial class MainWindow : Window
         public Visibility ConnectActionVisibility => _sessionCount == 0 ? Visibility.Visible : Visibility.Collapsed;
         public Visibility ActiveActionsVisibility => _activeCount > 0 ? Visibility.Visible : Visibility.Collapsed;
         public Visibility StoppedActionsVisibility => _sessionCount > 0 && _activeCount == 0 ? Visibility.Visible : Visibility.Collapsed;
-        public string StatusLabel => _state switch
-        {
-            SessionState.Connected => L.Text("Connected", "已连接"),
-            SessionState.Connecting => L.Text("Connecting", "连接中"),
-            SessionState.Reconnecting => L.Text("Reconnecting", "重连中"),
-            SessionState.Faulted => L.Text("Failed", "失败"),
-            _ => L.Text("Disconnected", "已断开")
-        };
+        public string StatusLabel => SessionStateLabel(_state);
         public string PrimaryCardActionText => _sessionCount > 0 ? L.Text("Open terminal", "打开终端") : L.Text("Connect", "连接");
 
         public event PropertyChangedEventHandler? PropertyChanged;
