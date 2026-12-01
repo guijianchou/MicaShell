@@ -2,6 +2,8 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
+[![CI](https://github.com/guijianchou/MicaShell/actions/workflows/ci.yml/badge.svg)](https://github.com/guijianchou/MicaShell/actions/workflows/ci.yml)
+
 A native Windows 11 **SSH workspace** built with **WinUI 3 and MicaAlt**, with encrypted host management, an integrated SFTP dock and a live server inspector.
 
 Project repository: [guijianchou/MicaShell](https://github.com/guijianchou/MicaShell).
@@ -88,6 +90,21 @@ Automated SSH fixtures bind exclusively to `127.0.0.1` using disposable syntheti
 The SFTP fixture models symbolic links at the protocol level on Windows; it does not require native Windows links or prove every Linux server's filesystem behavior. Link checks before an upload cannot eliminate a remote path change between checking and publishing. Native private-key source regressions inject the chooser result while exercising the actual dialog buttons and subsequent SSH authentication; the Windows file picker itself is outside that test.
 
 See [REVIEW.md](REVIEW.md) for the project review, the 2026-12-01 seven-issue follow-up, validation limits, and prioritized work.
+
+## CI and Releases
+
+[CI](https://github.com/guijianchou/MicaShell/actions/workflows/ci.yml) runs on branch pushes, pull requests, and manual requests using a GitHub-hosted Windows runner. It installs the SDK selected by `global.json`, Node.js 24, and Python 3.12; runs Core, terminal JavaScript, settings-process, real loopback SSH/SFTP, and publish-rollback checks; builds Debug; and publishes and verifies a self-contained Windows x64 package. Test results and the ZIP package are downloadable from the run's artifacts. Diagnostic uploads include selected logs and results, excluding generated fixture credentials.
+
+Hosted CI checks do not replace the local Windows 11 native GUI smoke tests for Mica, keyboard focus, tray interaction, and both interface languages.
+
+The [Release workflow](https://github.com/guijianchou/MicaShell/actions/workflows/release.yml) runs the same checks for a version tag before creating a **draft GitHub Release**. The tag must be `v` followed by the version in `TerminalSsh.App.csproj`, with a matching `CHANGELOG.md` section. For the current version:
+
+```powershell
+git tag v0.6.0
+git push origin v0.6.0
+```
+
+It attaches `MicaShell-0.6.0-win-x64.zip` and `SHA256SUMS.txt`, with release notes taken from the changelog. The ZIP includes both READMEs, runtime dependencies, XAML and terminal assets; packaging rejects user data, configuration, caches, logs, and test inputs, and excludes debugging symbols. WebView2 Runtime remains a prerequisite. Maintainers can review and publish the draft on GitHub, or run the workflow manually for an existing tag with **Keep the release as a draft** disabled. Reruns can update an existing draft; published releases are not overwritten.
 
 ## Project Structure
 

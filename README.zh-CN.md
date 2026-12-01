@@ -2,6 +2,8 @@
 
 [English](README.md) | **简体中文**
 
+[![CI](https://github.com/guijianchou/MicaShell/actions/workflows/ci.yml/badge.svg)](https://github.com/guijianchou/MicaShell/actions/workflows/ci.yml)
+
 基于 **WinUI 3 和 MicaAlt** 构建的原生 Windows 11 **SSH 工作空间**，提供加密主机管理、集成式 SFTP 文件面板和实时服务器监控。
 
 项目仓库：[guijianchou/MicaShell](https://github.com/guijianchou/MicaShell)。
@@ -88,6 +90,21 @@ node --test src\TerminalSsh.App\Terminal\tests\terminal.test.cjs
 SFTP fixture 在 Windows 上通过协议层模拟符号链接，不要求创建原生 Windows 链接，也不能证明所有 Linux 服务器的文件系统行为。上传前的链接检查无法排除检查与发布之间远端路径发生变化的情况。原生私钥来源回归通过注入文件选择结果，执行实际对话框按钮及后续 SSH 鉴权；Windows 文件选择器本身不在该测试范围内。
 
 项目审查、2026-12-01 七项问题的后续修复、验证边界和优化优先级见 [REVIEW.md](REVIEW.md)。
+
+## CI 与发布
+
+[CI](https://github.com/guijianchou/MicaShell/actions/workflows/ci.yml) 在分支推送、Pull Request 和手动触发时运行，使用 GitHub 托管的 Windows runner。它安装 `global.json` 选择的 SDK、Node.js 24 和 Python 3.12，执行 Core、终端 JavaScript、设置进程、真实回环 SSH/SFTP 及发布回滚检查，构建 Debug，并发布、校验自包含 Windows x64 安装包。可在运行记录的产物中下载测试结果和 ZIP。诊断产物仅包含指定日志和结果，不上传自动生成的测试凭据。
+
+托管 CI 不替代本地 Windows 11 的原生 GUI 冒烟测试，Mica、键盘焦点、托盘交互和两种界面语言仍需本机验证。
+
+[Release 工作流](https://github.com/guijianchou/MicaShell/actions/workflows/release.yml) 会先针对版本标签执行相同检查，再创建 **GitHub Release 草稿**。标签必须为 `v` 加 `TerminalSsh.App.csproj` 中的版本号，且 `CHANGELOG.md` 中有对应章节。以当前版本为例：
+
+```powershell
+git tag v0.6.0
+git push origin v0.6.0
+```
+
+Release 附带 `MicaShell-0.6.0-win-x64.zip` 和 `SHA256SUMS.txt`，发布说明取自变更记录。ZIP 包含两种语言的 README、运行时依赖、XAML 和终端资源；打包时拒绝用户数据、配置、缓存、日志和测试输入，并排除调试符号。WebView2 Runtime 仍是前置依赖。维护者可在 GitHub 审阅后发布草稿，也可针对已有标签手动运行工作流，并取消勾选 **Keep the release as a draft**。重复运行可更新现有草稿，不会覆盖已正式发布的 Release。
 
 ## 项目结构
 
