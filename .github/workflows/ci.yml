@@ -42,6 +42,7 @@ env:
   DOTNET_DbgEnableMiniDump: '0'
   COMPlus_DbgEnableMiniDump: '0'
   NUGET_XMLDOC_MODE: skip
+  CI_LOG_DIRECTORY: ${{ github.workspace }}/artifacts/ci
 
 jobs:
   windows:
@@ -76,35 +77,35 @@ jobs:
 
       - name: Record toolchain
         run: |
-          New-Item -ItemType Directory -Path artifacts/ci -Force | Out-Null
-          dotnet --info | Tee-Object -FilePath artifacts/ci/toolchain.log
-          node --version | Tee-Object -FilePath artifacts/ci/toolchain.log -Append
-          python --version | Tee-Object -FilePath artifacts/ci/toolchain.log -Append
+          New-Item -ItemType Directory -Path $env:CI_LOG_DIRECTORY -Force | Out-Null
+          dotnet --info | Tee-Object -FilePath "$env:CI_LOG_DIRECTORY/toolchain.log"
+          node --version | Tee-Object -FilePath "$env:CI_LOG_DIRECTORY/toolchain.log" -Append
+          python --version | Tee-Object -FilePath "$env:CI_LOG_DIRECTORY/toolchain.log" -Append
 
       - name: Core regression tests
         run: |
-          dotnet test tests/TerminalSsh.Tests/TerminalSsh.Tests.csproj -c Release --logger 'trx;LogFileName=core.trx' --results-directory artifacts/ci/test-results 2>&1 | Tee-Object -FilePath artifacts/ci/core.log
+          dotnet test tests/TerminalSsh.Tests/TerminalSsh.Tests.csproj -c Release --logger 'trx;LogFileName=core.trx' --results-directory "$env:CI_LOG_DIRECTORY/test-results" 2>&1 | Tee-Object -FilePath "$env:CI_LOG_DIRECTORY/core.log"
           if ($LASTEXITCODE -ne 0) { throw 'Core tests failed.' }
 
       - name: Terminal JavaScript tests
         run: |
-          node --test src/TerminalSsh.App/Terminal/tests/terminal.test.cjs 2>&1 | Tee-Object -FilePath artifacts/ci/terminal.log
+          node --test src/TerminalSsh.App/Terminal/tests/terminal.test.cjs 2>&1 | Tee-Object -FilePath "$env:CI_LOG_DIRECTORY/terminal.log"
           if ($LASTEXITCODE -ne 0) { throw 'Terminal JavaScript tests failed.' }
 
       - name: Settings process tests
-        run: ./tools/settings-smoke/run.ps1 2>&1 | Tee-Object -FilePath artifacts/ci/settings.log
+        run: ./tools/settings-smoke/run.ps1 2>&1 | Tee-Object -FilePath "$env:CI_LOG_DIRECTORY/settings.log"
 
       - name: Real loopback SSH and SFTP tests
-        run: ./tools/ssh-smoke/run.ps1 2>&1 | Tee-Object -FilePath artifacts/ci/ssh.log
+        run: ./tools/ssh-smoke/run.ps1 2>&1 | Tee-Object -FilePath "$env:CI_LOG_DIRECTORY/ssh.log"
 
       - name: Publish rollback and portable-data tests
-        run: ./tools/publish-smoke.ps1 2>&1 | Tee-Object -FilePath artifacts/ci/publish-script.log
+        run: ./tools/publish-smoke.ps1 2>&1 | Tee-Object -FilePath "$env:CI_LOG_DIRECTORY/publish-script.log"
 
       - name: Build Debug including native test harness
-        run: ./build.ps1 -Configuration Debug 2>&1 | Tee-Object -FilePath artifacts/ci/debug-build.log
+        run: ./build.ps1 -Configuration Debug 2>&1 | Tee-Object -FilePath "$env:CI_LOG_DIRECTORY/debug-build.log"
 
       - name: Publish self-contained Release
-        run: ./build.ps1 -Publish 2>&1 | Tee-Object -FilePath artifacts/ci/release-build.log
+        run: ./build.ps1 -Publish 2>&1 | Tee-Object -FilePath "$env:CI_LOG_DIRECTORY/release-build.log"
 
       - name: Verify and package Release
         id: package
