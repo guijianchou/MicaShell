@@ -5,7 +5,7 @@ if ([string]::IsNullOrEmpty($BuildScript)) { $BuildScript = Join-Path $root 'bui
 $run = Join-Path $root ('artifacts\publish-script-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $run -Force | Out-Null
 Copy-Item -LiteralPath $BuildScript -Destination (Join-Path $run 'build.ps1')
-foreach ($name in @('README.md', 'CHANGELOG.md', 'VALIDATION.md', 'REVIEW.md')) {
+foreach ($name in @('README.md', 'README.zh-CN.md', 'CHANGELOG.md', 'VALIDATION.md', 'REVIEW.md')) {
     Set-Content -LiteralPath (Join-Path $run $name) -Value 'Fixture documentation' -Encoding utf8
 }
 $output = Join-Path $run 'x64\Release'

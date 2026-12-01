@@ -19,7 +19,7 @@ try {
     }
     if ($LASTEXITCODE -ne 0) { throw "Build failed with exit code $LASTEXITCODE" }
     if ($Publish) {
-        foreach ($document in @('README.md', 'CHANGELOG.md', 'VALIDATION.md', 'REVIEW.md')) {
+        foreach ($document in @('README.md', 'README.zh-CN.md', 'CHANGELOG.md', 'VALIDATION.md', 'REVIEW.md')) {
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot $document) -Destination (Join-Path $staging $document)
         }
         if (!(Test-Path -LiteralPath (Join-Path $staging 'MicaShell.exe') -PathType Leaf)) {

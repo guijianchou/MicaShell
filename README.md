@@ -1,5 +1,7 @@
 ﻿# MicaShell
 
+**English** | [简体中文](README.zh-CN.md)
+
 A native Windows 11 **SSH workspace** built with **WinUI 3 and MicaAlt**, with encrypted host management, an integrated SFTP dock and a live server inspector.
 
 Project repository: [guijianchou/MicaShell](https://github.com/guijianchou/MicaShell).
@@ -96,7 +98,3 @@ See [REVIEW.md](REVIEW.md) for the project review, the 2026-12-01 seven-issue fo
 - `x64/`: Unified `Debug` and `Release` x64 build outputs (git-ignored).
 
 Third-party notices are located in `src/TerminalSsh.App/Terminal/THIRD-PARTY-NOTICES.md`.
-
----
-
-**中文简介**：**MicaShell 0.6.0** 是基于 **WinUI 3 + MicaAlt** 构建的原生 Windows 11 SSH 工作空间，提供 AES-256-GCM 配置保险库、SFTP 与 Linux 服务器监控。支持英文和简体中文；“外观 → 界面字体”控制应用 GUI 文字，SSH 内容保持等宽字体，浅色终端融入 Mica 衬底。主机和凭据统一事务保存，终端按解析 ACK 分块输出，SFTP 支持链接类型及跨重连的取消上传清理。本机 CMD、PowerShell、WSL 功能及入口已移除。旧版 `%LOCALAPPDATA%\TerminalSsh` 数据会在首次启动时迁移；若有未完成的保险库或主机事务，先在旧工作区完成恢复再迁移。版本变更记录请查阅 [CHANGELOG.md](CHANGELOG.md)。
