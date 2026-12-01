@@ -31,7 +31,7 @@ jobs:
       expected-version: ${{ inputs.tag || github.ref_name }}
 
   release:
-    name: Create or update draft Release
+    name: Create or update Release
     needs: checks
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -43,7 +43,9 @@ jobs:
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
       RELEASE_VERSION: ${{ needs.checks.outputs.version }}
       RELEASE_COMMIT: ${{ needs.checks.outputs.commit }}
-      RELEASE_DRAFT: ${{ github.event_name != 'workflow_dispatch' || inputs.draft }}
+      # Tag pushes publish automatically. Manual runs keep the release as a
+      # draft unless the maintainer explicitly requests publication.
+      RELEASE_DRAFT: ${{ github.event_name == 'workflow_dispatch' && inputs.draft }}
     steps:
       - name: Download tested package
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

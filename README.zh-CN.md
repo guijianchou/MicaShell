@@ -97,14 +97,14 @@ SFTP fixture 在 Windows 上通过协议层模拟符号链接，不要求创建�
 
 托管 CI 不替代本地 Windows 11 的原生 GUI 冒烟测试，Mica、键盘焦点、托盘交互和两种界面语言仍需本机验证。
 
-[Release 工作流](https://github.com/guijianchou/MicaShell/actions/workflows/release.yml) 会先针对版本标签执行相同检查，再创建 **GitHub Release 草稿**。标签必须为 `v` 加 `TerminalSsh.App.csproj` 中的版本号，且 `CHANGELOG.md` 中有对应章节。以当前版本为例：
+[Release 工作流](https://github.com/guijianchou/MicaShell/actions/workflows/release.yml) 会先针对版本标签执行相同检查，再创建并发布 GitHub Release。标签必须为 `v` 加 `TerminalSsh.App.csproj` 中的版本号，且 `CHANGELOG.md` 中有对应章节。以当前版本为例：
 
 ```powershell
 git tag v0.6.0
 git push origin v0.6.0
 ```
 
-Release 附带 `MicaShell-0.6.0-win-x64.zip` 和 `SHA256SUMS.txt`，发布说明取自变更记录。ZIP 包含两种语言的 README、运行时依赖、XAML 和终端资源；打包时拒绝用户数据、配置、缓存、日志和测试输入，并排除调试符号。WebView2 Runtime 仍是前置依赖。维护者可在 GitHub 审阅后发布草稿，也可针对已有标签手动运行工作流，并取消勾选 **Keep the release as a draft**。重复运行可更新现有草稿，不会覆盖已正式发布的 Release。
+Release 附带 `MicaShell-0.6.0-win-x64.zip` 和 `SHA256SUMS.txt`，发布说明取自变更记录。ZIP 包含两种语言的 README、运行时依赖、XAML 和终端资源；打包时拒绝用户数据、配置、缓存、日志和测试输入，并排除调试符号。WebView2 Runtime 仍是前置依赖。针对已有标签手动运行时，默认保留为草稿；取消勾选 **Keep the release as a draft** 即可发布。重复运行可更新现有草稿，不会覆盖已正式发布的 Release。
 
 ## 项目结构
 
