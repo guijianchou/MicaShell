@@ -8,7 +8,7 @@
    <RowDefinition Height="*"/>
   </Grid.RowDefinitions>
 
-  <!-- Title bar over Mica -->
+  <!-- Title bar over pure MicaAlt -->
   <Grid Padding="10,0,144,0">
    <Grid.ColumnDefinitions>
     <ColumnDefinition Width="Auto"/>
@@ -25,7 +25,16 @@
    <Grid x:Name="TitleBar" Grid.Column="1" Background="Transparent" VerticalAlignment="Stretch">
     <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center" Margin="4,0,0,0">
      <Image Source="Assets/logo.png" Width="20" Height="20"/>
-     <TextBlock Text="MicaShell" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+     <TextBlock Text="MicaShell" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+     <Border Background="{ThemeResource BrandBadgeFillBrush}" BorderBrush="{ThemeResource BrandBadgeBorderBrush}" BorderThickness="1" CornerRadius="4" Padding="6,1" VerticalAlignment="Center">
+      <TextBlock Text="SSH" FontSize="10" FontWeight="SemiBold" CharacterSpacing="70" Foreground="{ThemeResource BrandBadgeForegroundBrush}"/>
+     </Border>
+     <Border x:Name="VaultStatusBadge" Background="{ThemeResource VaultBadgeFillBrush}" BorderBrush="{ThemeResource VaultBadgeBorderBrush}" BorderThickness="1" CornerRadius="4" Padding="6,1" VerticalAlignment="Center" ToolTipService.ToolTip="{local:Localized English='Config files and saved credentials are encrypted with AES-256-GCM', Chinese='配置文件与已保存凭据使用 AES-256-GCM 加密存储'}">
+      <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+       <FontIcon Glyph="&#xE72E;" FontSize="9.5" Foreground="{ThemeResource VaultBadgeForegroundBrush}"/>
+       <TextBlock x:Name="VaultStatusText" Text="{local:Localized English='Encrypted', Chinese='已加密'}" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource VaultBadgeForegroundBrush}"/>
+      </StackPanel>
+     </Border>
      <StackPanel x:Name="TitleSettingsBreadcrumb" Visibility="Collapsed" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
       <TextBlock Text="·" FontSize="13" Foreground="{ThemeResource TextFillColorTertiaryBrush}" VerticalAlignment="Center"/>
       <TextBlock Text="{local:Localized English='Settings', Chinese='设置'}" FontSize="12.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
@@ -34,15 +43,15 @@
    </Grid>
   </Grid>
 
-  <!-- Navigation and Overview share the window backdrop. -->
+  <!-- Two-pane Windows 11 MicaAlt shell: translucent navigation rail + floating frosted workspace canvas -->
   <Grid x:Name="WorkspaceView" Grid.Row="1" Margin="10,0,10,10">
    <Grid.ColumnDefinitions>
     <ColumnDefinition x:Name="SidebarColumn" Width="264"/>
     <ColumnDefinition Width="*"/>
    </Grid.ColumnDefinitions>
 
-   <!-- Sidebar over Mica -->
-   <Grid x:Name="SidebarPane" Padding="2,4,12,2" RowSpacing="8">
+   <!-- Navigation Sidebar over MicaAlt -->
+   <Grid x:Name="SidebarPane" Padding="2,2,10,2" RowSpacing="10">
     <Grid.RowDefinitions>
      <RowDefinition Height="Auto"/>
      <RowDefinition Height="Auto"/>
@@ -52,34 +61,38 @@
      <RowDefinition Height="Auto"/>
     </Grid.RowDefinitions>
 
-    <!-- Primary navigation switcher (Overview / Active Terminals) -->
-    <StackPanel Spacing="2">
-     <Button x:Name="HomeNavButton" Style="{StaticResource OverviewSelectedNavigationStyle}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Click="ShowHome_Click" AutomationProperties.Name="{local:Localized English='Overview', Chinese='工作台'}">
-      <StackPanel Orientation="Horizontal" Spacing="12">
-       <FontIcon Glyph="&#xE80F;" FontSize="16"/>
-       <TextBlock Text="{local:Localized English='Overview', Chinese='工作台'}" VerticalAlignment="Center"/>
-      </StackPanel>
-     </Button>
-     <Button x:Name="SessionsNavButton" Style="{StaticResource WorkspaceNavigationStyle}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Click="ShowSessions_Click" IsEnabled="False" AutomationProperties.Name="{local:Localized English='Terminals', Chinese='终端'}">
-      <Grid ColumnSpacing="12">
-       <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="Auto"/>
-        <ColumnDefinition Width="*"/>
-        <ColumnDefinition Width="Auto"/>
-       </Grid.ColumnDefinitions>
-       <FontIcon Glyph="&#xE756;" FontSize="16"/>
-       <TextBlock Grid.Column="1" Text="{local:Localized English='Terminals', Chinese='终端'}" VerticalAlignment="Center"/>
-       <Border x:Name="SessionCountPill" Grid.Column="2" Visibility="Collapsed" Background="{ThemeResource SubtleFillColorSecondaryBrush}" CornerRadius="8" Padding="6,0" VerticalAlignment="Center">
-        <TextBlock x:Name="SessionCountBadge" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-       </Border>
-      </Grid>
-     </Button>
-    </StackPanel>
+    <!-- Fluent segmented Overview / Terminals switcher -->
+    <Border Background="{ThemeResource WorkspaceSegmentTrackBrush}" BorderBrush="{ThemeResource WorkspaceSubtleStrokeBrush}" BorderThickness="1" CornerRadius="8" Padding="3">
+     <Grid ColumnSpacing="3">
+      <Grid.ColumnDefinitions>
+       <ColumnDefinition Width="*"/>
+       <ColumnDefinition Width="*"/>
+      </Grid.ColumnDefinitions>
+      <Button x:Name="HomeNavButton" Style="{StaticResource OverviewSelectedNavigationStyle}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Click="ShowHome_Click" AutomationProperties.Name="{local:Localized English='Overview', Chinese='工作台'}">
+       <StackPanel Orientation="Horizontal" Spacing="5">
+        <FontIcon Glyph="&#xE80F;" FontSize="13"/>
+        <TextBlock Text="{local:Localized English='Overview', Chinese='工作台'}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+       </StackPanel>
+      </Button>
+      <Button x:Name="SessionsNavButton" Grid.Column="1" Style="{StaticResource WorkspaceNavigationStyle}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Click="ShowSessions_Click" IsEnabled="False" AutomationProperties.Name="{local:Localized English='Terminals', Chinese='终端'}">
+       <StackPanel Orientation="Horizontal" Spacing="5">
+        <FontIcon Glyph="&#xE756;" FontSize="13"/>
+        <TextBlock Text="{local:Localized English='Terminals', Chinese='终端'}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+        <Border x:Name="SessionCountPill" Visibility="Collapsed" Background="{ThemeResource StatusConnectedFillBrush}" BorderBrush="{ThemeResource AccentMintBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="5,0" MinWidth="18" VerticalAlignment="Center">
+         <TextBlock x:Name="SessionCountBadge" FontSize="10.5" FontWeight="SemiBold" Foreground="{ThemeResource StatusConnectedBrush}" HorizontalAlignment="Center"/>
+        </Border>
+       </StackPanel>
+      </Button>
+     </Grid>
+    </Border>
+
     <!-- Connections section header -->
-    <Grid Grid.Row="1" Margin="8,10,0,0">
-     <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-      <TextBlock Text="{local:Localized English='Connections', Chinese='连接'}" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
-      <TextBlock x:Name="SidebarHostCount" Text="0" FontSize="12" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+    <Grid Grid.Row="1" Margin="6,2,0,0">
+     <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+      <TextBlock Text="{local:Localized English='Connections', Chinese='连接'}" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
+      <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}" CornerRadius="8" Padding="7,1" VerticalAlignment="Center">
+       <TextBlock x:Name="SidebarHostCount" Text="0" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+      </Border>
      </StackPanel>
      <Button x:Name="AddProfileButton" Style="{StaticResource WorkspaceToolButtonStyle}" HorizontalAlignment="Right" Click="AddProfile_Click" ToolTipService.ToolTip="{local:Localized English='New connection', Chinese='新建连接'}" AutomationProperties.Name="{local:Localized English='New connection', Chinese='新建连接'}">
       <FontIcon Glyph="&#xE710;" FontSize="13"/>
@@ -87,9 +100,9 @@
     </Grid>
 
     <!-- Search box -->
-    <AutoSuggestBox x:Name="SearchBox" Grid.Row="2" Background="{ThemeResource SubtleFillColorTertiaryBrush}" FontSize="13" CornerRadius="6" PlaceholderText="{local:Localized English='Search connections', Chinese='搜索连接'}" QueryIcon="Find" TextChanged="SearchBox_TextChanged" AutomationProperties.Name="{local:Localized English='Search connections', Chinese='搜索连接'}"/>
+    <AutoSuggestBox x:Name="SearchBox" Grid.Row="2" Background="{ThemeResource WorkspaceInputBrush}" FontSize="12.5" CornerRadius="8" PlaceholderText="{local:Localized English='Search connections', Chinese='搜索连接'}" QueryIcon="Find" TextChanged="SearchBox_TextChanged" AutomationProperties.Name="{local:Localized English='Search connections', Chinese='搜索连接'}"/>
 
-    <!-- Saved host list with live status indicators and 1-click actions -->
+    <!-- Saved host list with per-host color avatars, live status dots, and 1-click actions -->
     <Grid Grid.Row="3">
      <ListView x:Name="ProfileList" IsItemClickEnabled="True" ItemClick="ProfileList_ItemClick" SelectionChanged="ProfileList_SelectionChanged" DoubleTapped="ProfileList_DoubleTapped" SelectionMode="Single">
       <ListView.Resources>
@@ -98,9 +111,9 @@
       <ListView.ItemContainerStyle>
        <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
         <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-        <Setter Property="MinHeight" Value="54"/>
-        <Setter Property="Margin" Value="0,2"/>
-        <Setter Property="Padding" Value="8,2,6,2"/>
+        <Setter Property="MinHeight" Value="52"/>
+        <Setter Property="Margin" Value="0,1.5"/>
+        <Setter Property="Padding" Value="10,3,6,3"/>
         <Setter Property="ContextFlyout">
          <Setter.Value>
           <MenuFlyout Opening="ProfileContextMenu_Opening">
@@ -115,16 +128,18 @@
       </ListView.ItemContainerStyle>
       <ListView.ItemTemplate>
        <DataTemplate>
-        <Grid Padding="0,6" ColumnSpacing="9">
+        <Grid Padding="0,3" ColumnSpacing="9">
          <Grid.ColumnDefinitions>
           <ColumnDefinition Width="32"/>
           <ColumnDefinition Width="*"/>
           <ColumnDefinition Width="Auto"/>
          </Grid.ColumnDefinitions>
-         <!-- Host icon with live session status -->
+         <!-- Per-host Fluent color avatar with live session status dot -->
          <Grid Width="32" Height="32" VerticalAlignment="Center">
-          <FontIcon Glyph="&#xE968;" FontSize="18" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-          <Border Visibility="{Binding StatusBadgeVisibility}" Width="10" Height="10" CornerRadius="5" HorizontalAlignment="Right" VerticalAlignment="Bottom" Background="{ThemeResource TerminalSurfaceBrush}" Padding="1.5">
+          <Border Width="30" Height="30" CornerRadius="8" Background="{Binding HostAccentFillBrush}" BorderBrush="{Binding HostAccentBorderBrush}" BorderThickness="1">
+           <FontIcon Glyph="&#xE968;" FontSize="14.5" Foreground="{Binding HostAccentBrush}"/>
+          </Border>
+          <Border Visibility="{Binding StatusBadgeVisibility}" Width="10" Height="10" CornerRadius="5" HorizontalAlignment="Right" VerticalAlignment="Bottom" Background="{ThemeResource WorkspaceSurfaceBrush}" Padding="1.5">
            <Ellipse Fill="{Binding StatusBadgeBrush}"/>
           </Border>
          </Grid>
@@ -136,24 +151,22 @@
             <ColumnDefinition Width="*"/>
             <ColumnDefinition Width="Auto"/>
            </Grid.ColumnDefinitions>
-           <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="13" ToolTipService.ToolTip="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+           <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="13.5" ToolTipService.ToolTip="{Binding Name}" TextTrimming="CharacterEllipsis"/>
            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-            <FontIcon Visibility="{Binding SavedSecretVisibility}" Glyph="&#xE72E;" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}" ToolTipService.ToolTip="{local:Localized English='Credentials saved in encrypted vault', Chinese='凭据已加密保存'}"/>
-            <Border Visibility="{Binding SessionCountVisibility}" Background="{ThemeResource SubtleFillColorSecondaryBrush}" CornerRadius="6" Padding="5,0" VerticalAlignment="Center">
-             <TextBlock Text="{Binding SessionCountText}" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+            <FontIcon Visibility="{Binding SavedSecretVisibility}" Glyph="&#xE72E;" FontSize="10" Foreground="{ThemeResource VaultBadgeForegroundBrush}" ToolTipService.ToolTip="{local:Localized English='Credentials saved in encrypted vault', Chinese='凭据已加密保存'}"/>
+            <Border Visibility="{Binding SessionCountVisibility}" Background="{ThemeResource StatusConnectedFillBrush}" CornerRadius="6" Padding="5,0" VerticalAlignment="Center">
+             <TextBlock Text="{Binding SessionCountText}" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource StatusConnectedBrush}"/>
             </Border>
            </StackPanel>
           </Grid>
-          <TextBlock Text="{Binding Subtitle}" FontSize="12" ToolTipService.ToolTip="{Binding Subtitle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
+          <TextBlock Text="{Binding Subtitle}" FontSize="11.5" ToolTipService.ToolTip="{Binding Subtitle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
          </StackPanel>
 
-         <!-- Direct 1-click inline actions (always visible, no deep menus) -->
+         <!-- Direct 1-click inline actions -->
          <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-          <!-- No open tab: 1-click Connect -->
           <Button Visibility="{Binding ConnectActionVisibility}" Style="{StaticResource SidebarRowActionButtonStyle}" Tag="{Binding}" Click="RowConnect_Click" ToolTipService.ToolTip="{local:Localized English='Connect', Chinese='连接'}" AutomationProperties.Name="{local:Localized English='Connect', Chinese='连接'}">
-           <FontIcon Glyph="&#xE768;" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+           <FontIcon Glyph="&#xE768;" FontSize="12" Foreground="{ThemeResource AccentMintBrush}"/>
           </Button>
-          <!-- Active/connected tab: 1-click New terminal + 1-click Disconnect -->
           <StackPanel Visibility="{Binding ActiveActionsVisibility}" Orientation="Horizontal" Spacing="2">
            <Button Style="{StaticResource SidebarRowActionButtonStyle}" Tag="{Binding}" Click="RowNewTab_Click" ToolTipService.ToolTip="{local:Localized English='Open another terminal', Chinese='新建此主机终端'}" AutomationProperties.Name="{local:Localized English='Open another terminal', Chinese='新建此主机终端'}">
             <FontIcon Glyph="&#xE710;" FontSize="11"/>
@@ -162,10 +175,9 @@
             <FontIcon Glyph="&#xE7E8;" FontSize="12" Foreground="{ThemeResource DangerForegroundBrush}"/>
            </Button>
           </StackPanel>
-          <!-- Disconnected/faulted tab still open: 1-click Reconnect + 1-click Close -->
           <StackPanel Visibility="{Binding StoppedActionsVisibility}" Orientation="Horizontal" Spacing="2">
            <Button Style="{StaticResource SidebarRowActionButtonStyle}" Tag="{Binding}" Click="RowReconnect_Click" ToolTipService.ToolTip="{local:Localized English='Reconnect', Chinese='重新连接'}" AutomationProperties.Name="{local:Localized English='Reconnect', Chinese='重新连接'}">
-            <FontIcon Glyph="&#xE72C;" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+            <FontIcon Glyph="&#xE72C;" FontSize="12" Foreground="{ThemeResource SkyAccentBrush}"/>
            </Button>
            <Button Style="{StaticResource SidebarRowActionButtonStyle}" Tag="{Binding}" Click="RowCloseTabs_Click" ToolTipService.ToolTip="{local:Localized English='Close tab', Chinese='关闭标签'}" AutomationProperties.Name="{local:Localized English='Close tab', Chinese='关闭标签'}">
             <FontIcon Glyph="&#xE711;" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
@@ -176,17 +188,17 @@
        </DataTemplate>
       </ListView.ItemTemplate>
      </ListView>
-     <StackPanel x:Name="NoProfiles" Margin="10,28,10,0" Spacing="8" IsHitTestVisible="False">
-      <TextBlock x:Name="EmptyListTitle" Text="{local:Localized English='Start with your first host', Chinese='从第一台主机开始'}" FontWeight="SemiBold"/>
+     <StackPanel x:Name="NoProfiles" Margin="10,28,10,0" Spacing="6" IsHitTestVisible="False">
+      <TextBlock x:Name="EmptyListTitle" Text="{local:Localized English='Start with your first host', Chinese='从第一台主机开始'}" FontWeight="SemiBold" FontSize="13.5"/>
       <TextBlock x:Name="EmptyListDescription" Text="{local:Localized English='Save a host and connect with one click.', Chinese='保存地址与偏好，一键进入终端。'}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
      </StackPanel>
     </Grid>
 
-    <!-- Quick-connect card when another host is selected while terminals are open -->
-    <Border x:Name="QuickConnectCard" Grid.Row="4" Visibility="Collapsed" Background="{ThemeResource WorkspaceCardBrush}" BorderBrush="{ThemeResource WorkspaceDividerBrush}" BorderThickness="1" CornerRadius="8" Padding="10,9">
-     <StackPanel Spacing="7">
+    <!-- Quick-connect card (shown only if an unconnected host is selected while terminals stay open) -->
+    <Border x:Name="QuickConnectCard" Grid.Row="4" Visibility="Collapsed" Background="{ThemeResource WorkspaceCardBrush}" BorderBrush="{ThemeResource WorkspaceSubtleStrokeBrush}" BorderThickness="1" CornerRadius="10" Padding="11,10">
+     <StackPanel Spacing="8">
       <StackPanel Spacing="1">
-       <TextBlock x:Name="QuickConnectName" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+       <TextBlock x:Name="QuickConnectName" FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
        <TextBlock x:Name="QuickConnectAddress" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
       </StackPanel>
       <Grid ColumnSpacing="6">
@@ -207,14 +219,17 @@
      </StackPanel>
     </Border>
 
+    <!-- Bottom live status + Settings -->
     <StackPanel Grid.Row="5" Spacing="4">
-     <Border Height="1" Margin="8,4" Background="{ThemeResource WorkspaceDividerBrush}"/>
-     <StackPanel x:Name="SidebarSessionStatus" Visibility="Collapsed" Orientation="Horizontal" Spacing="8" Margin="12,3" VerticalAlignment="Center">
-      <Ellipse x:Name="StatusDot" Width="7" Height="7" Fill="{ThemeResource StatusIdleBrush}"/>
-      <TextBlock x:Name="GlobalStatusText" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
-     </StackPanel>
+     <Border x:Name="SidebarSessionStatus" Visibility="Collapsed" Background="{ThemeResource StatusConnectedFillBrush}" BorderBrush="{ThemeResource AccentMintBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,6" Margin="0,0,0,2">
+      <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+       <Ellipse x:Name="StatusDot" Width="7" Height="7" Fill="{ThemeResource StatusConnectedBrush}"/>
+       <TextBlock x:Name="GlobalStatusText" FontSize="11.5" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" TextTrimming="CharacterEllipsis"/>
+      </StackPanel>
+     </Border>
+     <Border Height="1" Margin="6,2" Background="{ThemeResource WorkspaceDividerBrush}"/>
      <Button x:Name="SettingsButton" Style="{StaticResource WorkspaceToolButtonStyle}" Height="38" Padding="10,6" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Click="Settings_Click" ToolTipService.ToolTip="{local:Localized English='Settings', Chinese='设置'}" AutomationProperties.Name="{local:Localized English='Settings', Chinese='设置'}">
-      <StackPanel Orientation="Horizontal" Spacing="12">
+      <StackPanel Orientation="Horizontal" Spacing="11">
        <FontIcon Glyph="&#xE713;" FontSize="15"/>
        <TextBlock Text="{local:Localized English='Settings', Chinese='设置'}" FontSize="13" VerticalAlignment="Center"/>
       </StackPanel>
@@ -222,22 +237,22 @@
     </StackPanel>
    </Grid>
 
-   <!-- Individual cards provide the reading surfaces on Overview. -->
-   <Border x:Name="MainContentFrame" Grid.Column="1" Background="{ThemeResource SubtleFillColorTransparentBrush}" BorderBrush="{ThemeResource WorkspaceDividerBrush}" BorderThickness="1,0,0,0">
+   <!-- Elevated floating Windows 11 frosted glass workspace canvas over MicaAlt -->
+   <Border x:Name="MainContentFrame" Grid.Column="1" CornerRadius="12" Background="{ThemeResource WorkspaceSurfaceBrush}" BorderBrush="{ThemeResource WorkspaceCanvasBorderBrush}" BorderThickness="1">
     <Grid>
      <Grid.RowDefinitions>
       <RowDefinition Height="Auto"/>
       <RowDefinition Height="*"/>
      </Grid.RowDefinitions>
-     <InfoBar x:Name="Notice" IsOpen="False" Visibility="Collapsed" IsClosable="True" Closed="Notice_Closed" Margin="12,10,12,0"/>
+     <InfoBar x:Name="Notice" IsOpen="False" Visibility="Collapsed" IsClosable="True" Closed="Notice_Closed" Margin="14,12,14,0"/>
      <Grid Grid.Row="1">
-      <!-- Workspace overview -->
-      <ScrollViewer x:Name="HomeView" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+      <!-- Redesigned Native Windows 11 Overview Dashboard -->
+      <ScrollViewer x:Name="HomeView" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
+                    HorizontalContentAlignment="Stretch" VerticalScrollBarVisibility="Auto">
        <ScrollViewer.Resources>
         <ResourceDictionary>
          <ResourceDictionary.ThemeDictionaries>
           <ResourceDictionary x:Key="HighContrast">
-           <!-- Tile captions have explicit foregrounds. Keep the system window/text pair during interaction. -->
            <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="{ThemeResource SystemColorWindowColor}"/>
            <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="{ThemeResource SystemColorWindowColor}"/>
            <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="{ThemeResource SystemColorWindowTextColor}"/>
@@ -248,127 +263,284 @@
          </ResourceDictionary.ThemeDictionaries>
         </ResourceDictionary>
        </ScrollViewer.Resources>
-       <StackPanel x:Name="OverviewContent" Padding="26,20,26,22" MaxWidth="1100" Spacing="16" HorizontalAlignment="Stretch">
-        <Grid ColumnSpacing="12">
-         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-         <TextBlock Text="{local:Localized English='Connections', Chinese='连接工作台'}" FontSize="26" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-          <Button x:Name="NewConnectionButton" Style="{StaticResource OverviewActionButtonStyle}" Click="AddProfile_Click" Padding="12,6">
+       <StackPanel x:Name="OverviewContent" Padding="28,24,28,28" Spacing="20">
+
+        <!-- Active background sessions banner (only shown when terminals are running in background) -->
+        <Border x:Name="ActiveSessionsBanner" Visibility="Collapsed" Background="{ThemeResource StatusConnectedFillBrush}" BorderBrush="{ThemeResource AccentMintBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="16,10">
+         <Grid ColumnSpacing="12">
+          <Grid.ColumnDefinitions>
+           <ColumnDefinition Width="Auto"/>
+           <ColumnDefinition Width="*"/>
+           <ColumnDefinition Width="Auto"/>
+          </Grid.ColumnDefinitions>
+          <Ellipse Width="8" Height="8" Fill="{ThemeResource StatusConnectedBrush}" VerticalAlignment="Center"/>
+          <TextBlock x:Name="ActiveSessionsBannerText" Grid.Column="1" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
+          <Button Grid.Column="2" Style="{StaticResource AccentButtonStyle}" Padding="14,6" Click="ShowSessions_Click">
            <StackPanel Orientation="Horizontal" Spacing="7">
-            <FontIcon Glyph="&#xE710;" FontSize="12"/>
-            <TextBlock x:Name="NewConnectionLabel" Text="{local:Localized English='New connection', Chinese='新建连接'}" FontSize="13"/>
+            <FontIcon Glyph="&#xE756;" FontSize="12"/>
+            <TextBlock Text="{local:Localized English='Return to terminals', Chinese='返回终端'}" FontSize="12.5" FontWeight="SemiBold"/>
            </StackPanel>
           </Button>
-          <Button Style="{StaticResource WorkspaceToolButtonStyle}" Click="Settings_Click" ToolTipService.ToolTip="{local:Localized English='Settings', Chinese='设置'}" AutomationProperties.Name="{local:Localized English='Settings', Chinese='设置'}">
-           <FontIcon Glyph="&#xE713;" FontSize="15"/>
+         </Grid>
+        </Border>
+
+        <!-- Compact, crisp workspace header -->
+        <Grid ColumnSpacing="16">
+         <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="Auto"/>
+         </Grid.ColumnDefinitions>
+         <StackPanel Orientation="Horizontal" Spacing="14" VerticalAlignment="Center">
+          <Border Width="44" Height="44" CornerRadius="11" Background="{ThemeResource WorkspaceCardBrush}" BorderBrush="{ThemeResource WorkspaceSubtleStrokeBrush}" BorderThickness="1" Padding="5">
+           <Image Source="Assets/logo.png"/>
+          </Border>
+          <StackPanel Spacing="2" VerticalAlignment="Center">
+           <TextBlock Text="{local:Localized English='Workspace', Chinese='工作台'}" FontSize="22" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+           <TextBlock x:Name="OverviewHeroSubtitle" Text="{local:Localized English='Encrypted Windows 11 SSH workspace', Chinese='原生 Windows 11 加密 SSH 工作空间'}" FontSize="12.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
+          </StackPanel>
+         </StackPanel>
+         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+          <Button x:Name="NewConnectionButton" Style="{StaticResource OverviewBrandButtonStyle}" Click="AddProfile_Click" Padding="14,7">
+           <StackPanel Orientation="Horizontal" Spacing="7">
+            <FontIcon Glyph="&#xE710;" FontSize="12"/>
+            <TextBlock x:Name="NewConnectionLabel" Text="{local:Localized English='New connection', Chinese='新建连接'}" FontSize="13" FontWeight="SemiBold"/>
+           </StackPanel>
+          </Button>
+          <Button Style="{StaticResource OverviewActionButtonStyle}" Click="Settings_Click" Padding="10,7" ToolTipService.ToolTip="{local:Localized English='Settings', Chinese='设置'}" AutomationProperties.Name="{local:Localized English='Settings', Chinese='设置'}">
+           <FontIcon Glyph="&#xE713;" FontSize="14"/>
           </Button>
          </StackPanel>
         </Grid>
 
-        <Border x:Name="ActiveSessionsBanner" Visibility="Collapsed" Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}" CornerRadius="6" Padding="12,5">
-         <Grid ColumnSpacing="8">
-          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-          <FontIcon Glyph="&#xE756;" FontSize="14" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
-          <TextBlock x:Name="ActiveSessionsBannerText" Grid.Column="1" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap"/>
-          <Button Grid.Column="2" Style="{StaticResource WorkspaceToolButtonStyle}" Click="ShowSessions_Click" Content="{local:Localized English='Return to terminals', Chinese='返回终端'}"/>
-         </Grid>
-        </Border>
-
+        <!-- Selected Host Spotlight Card / First-Run Onboarding / Empty Search -->
         <Grid>
-         <Border x:Name="SelectedHostCard" Visibility="Collapsed" Padding="16,13" CornerRadius="8" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-          <Grid x:Name="SelectedHostLayout" ColumnSpacing="14" RowSpacing="0" SizeChanged="SelectedHostLayout_SizeChanged">
-           <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-           <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-           <Grid x:Name="SelectedHostDetails" ColumnSpacing="11" VerticalAlignment="Center">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-            <Border x:Name="SelectedHostAccentStrip" Width="3" Height="30" VerticalAlignment="Top" Margin="0,3,0,0" CornerRadius="2" Background="{ThemeResource OverviewSelectionIndicatorBrush}"/>
-            <StackPanel Grid.Column="1" Spacing="3">
-             <Grid ColumnSpacing="10">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-              <TextBlock x:Name="SelectedNameText" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-              <StackPanel x:Name="SelectedHostStatusPill" Grid.Column="1" Orientation="Horizontal" Spacing="5" Visibility="Collapsed" VerticalAlignment="Center">
-               <Ellipse x:Name="SelectedHostStatusDot" Width="6" Height="6" Fill="{ThemeResource StatusIdleBrush}"/>
-               <TextBlock x:Name="SelectedHostStatusText" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+         <Border x:Name="SelectedHostCard" Visibility="Collapsed" CornerRadius="12" Background="{ThemeResource WorkspaceSpotlightBrush}" BorderBrush="{ThemeResource WorkspaceSpotlightBorderBrush}" BorderThickness="1">
+          <Grid>
+           <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+           </Grid.RowDefinitions>
+           <Grid x:Name="SelectedHostLayout" Padding="18,18,20,16" ColumnSpacing="16" RowSpacing="0" SizeChanged="SelectedHostLayout_SizeChanged">
+            <Grid.ColumnDefinitions>
+             <ColumnDefinition Width="*"/>
+             <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+             <RowDefinition Height="Auto"/>
+             <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <Grid x:Name="SelectedHostDetails" ColumnSpacing="14" VerticalAlignment="Center">
+             <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto"/>
+              <ColumnDefinition Width="Auto"/>
+              <ColumnDefinition Width="*"/>
+             </Grid.ColumnDefinitions>
+             <Border x:Name="SelectedHostAccentStrip" Width="3.5" Height="42" CornerRadius="2" VerticalAlignment="Center" Margin="-4,0,-2,0" Background="{ThemeResource WorkspaceAccentBrush}"/>
+             <Border x:Name="HostIdentityTile" Grid.Column="1" Width="50" Height="50" CornerRadius="12" VerticalAlignment="Center" Background="{ThemeResource SkySubtleBrush}" BorderBrush="{ThemeResource SkyBorderBrush}" BorderThickness="1">
+              <FontIcon x:Name="HostIdentityIcon" Glyph="&#xE968;" FontSize="22" Foreground="{ThemeResource SkyAccentBrush}"/>
+             </Border>
+             <StackPanel Grid.Column="2" Spacing="5" VerticalAlignment="Center">
+               <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                 <ColumnDefinition Width="Auto"/>
+                 <ColumnDefinition Width="Auto"/>
+                 <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="SelectedNameText" FontSize="21" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                <Border x:Name="SelectedHostStatusPill" Grid.Column="1" Visibility="Collapsed" Background="{ThemeResource StatusIdleFillBrush}" BorderBrush="{ThemeResource WorkspaceSubtleStrokeBrush}" BorderThickness="1" CornerRadius="10" Padding="8,2" VerticalAlignment="Center">
+                 <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                  <Ellipse x:Name="SelectedHostStatusDot" Width="6.5" Height="6.5" Fill="{ThemeResource StatusIdleBrush}"/>
+                  <TextBlock x:Name="SelectedHostStatusText" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                 </StackPanel>
+                </Border>
+                <Border x:Name="SelectedGroupLine" Grid.Column="2" HorizontalAlignment="Left" Background="{ThemeResource SubtleFillColorSecondaryBrush}" CornerRadius="5" Padding="7,2" VerticalAlignment="Center">
+                 <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                  <FontIcon Glyph="&#xE8B7;" FontSize="10.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                  <TextBlock x:Name="SelectedHostGroup" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
+                 </StackPanel>
+                </Border>
+               </Grid>
+
+               <Grid ColumnSpacing="6" HorizontalAlignment="Left">
+                <Grid.ColumnDefinitions>
+                 <ColumnDefinition Width="*"/>
+                 <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="SelectedEndpointText" FontFamily="Consolas" FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" IsTextSelectionEnabled="True"/>
+                <Button x:Name="CopyEndpointButton" Grid.Column="1" Style="{StaticResource SidebarRowActionButtonStyle}" Width="24" Height="24" MinWidth="24" MinHeight="24" Click="CopySelectedEndpoint_Click" ToolTipService.ToolTip="{local:Localized English='Copy host address', Chinese='复制主机地址'}" AutomationProperties.Name="{local:Localized English='Copy host address', Chinese='复制主机地址'}">
+                 <FontIcon x:Name="CopyEndpointIcon" Glyph="&#xE8C8;" FontSize="11.5"/>
+                </Button>
+               </Grid>
               </StackPanel>
              </Grid>
-             <Grid ColumnSpacing="5" HorizontalAlignment="Left">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-              <TextBlock x:Name="SelectedEndpointText" FontFamily="Consolas" FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" IsTextSelectionEnabled="True"/>
-              <Button x:Name="CopyEndpointButton" Grid.Column="1" Style="{StaticResource SidebarRowActionButtonStyle}" Click="CopySelectedEndpoint_Click" ToolTipService.ToolTip="{local:Localized English='Copy host address', Chinese='复制主机地址'}" AutomationProperties.Name="{local:Localized English='Copy host address', Chinese='复制主机地址'}">
-               <FontIcon x:Name="CopyEndpointIcon" Glyph="&#xE8C8;" FontSize="12"/>
+
+             <StackPanel x:Name="SelectedHostActions" Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" HorizontalAlignment="Right">
+              <Button x:Name="DetailConnectButton" Style="{StaticResource AccentButtonStyle}" Click="DetailConnect_Click" IsEnabled="False" Padding="16,8">
+               <StackPanel Orientation="Horizontal" Spacing="7">
+                <FontIcon x:Name="DetailConnectIcon" Glyph="&#xE768;" FontSize="11.5"/>
+                <TextBlock x:Name="DetailConnectLabel" Text="{local:Localized English='Connect', Chinese='连接'}" FontSize="13" FontWeight="SemiBold"/>
+               </StackPanel>
               </Button>
-             </Grid>
-             <TextBlock x:Name="SelectedHostMetadata" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0"/>
-            </StackPanel>
-           </Grid>
-           <StackPanel x:Name="SelectedHostActions" Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" HorizontalAlignment="Left">
-            <Button x:Name="DetailConnectButton" Style="{StaticResource AccentButtonStyle}" Click="DetailConnect_Click" IsEnabled="False" Padding="13,7">
-             <StackPanel Orientation="Horizontal" Spacing="6">
-              <FontIcon x:Name="DetailConnectIcon" Glyph="&#xE768;" FontSize="12"/>
-              <TextBlock x:Name="DetailConnectLabel" Text="{local:Localized English='Connect', Chinese='连接'}" FontSize="13" FontWeight="SemiBold"/>
+              <Button x:Name="DetailNewTabButton" Visibility="Collapsed" Style="{StaticResource OverviewActionButtonStyle}" Click="Connect_Click" Padding="10,8" ToolTipService.ToolTip="{local:Localized English='Open another terminal', Chinese='新建此主机终端'}" AutomationProperties.Name="{local:Localized English='Open another terminal', Chinese='新建此主机终端'}">
+               <FontIcon Glyph="&#xE710;" FontSize="12"/>
+              </Button>
+              <Button x:Name="DetailEditButton" Style="{StaticResource OverviewActionButtonStyle}" Click="EditProfile_Click" IsEnabled="False" Padding="11,8" ToolTipService.ToolTip="{local:Localized English='Edit host', Chinese='编辑主机'}" AutomationProperties.Name="{local:Localized English='Edit host', Chinese='编辑主机'}">
+               <StackPanel Orientation="Horizontal" Spacing="6">
+                <FontIcon Glyph="&#xE70F;" FontSize="12"/>
+                <TextBlock Text="{local:Localized English='Edit', Chinese='编辑'}" FontSize="12.5"/>
+               </StackPanel>
+              </Button>
+              <Button x:Name="DeleteButton" Style="{StaticResource WorkspaceDangerButtonStyle}" Click="DeleteProfile_Click" IsEnabled="False" Padding="10,8" ToolTipService.ToolTip="{local:Localized English='Delete host', Chinese='删除主机'}" AutomationProperties.Name="{local:Localized English='Delete host', Chinese='删除主机'}">
+               <FontIcon Glyph="&#xE74D;" FontSize="12.5"/>
+              </Button>
              </StackPanel>
-            </Button>
-            <Button x:Name="DetailNewTabButton" Visibility="Collapsed" Style="{StaticResource OverviewActionButtonStyle}" Click="Connect_Click" ToolTipService.ToolTip="{local:Localized English='Open another terminal', Chinese='新建此主机终端'}" AutomationProperties.Name="{local:Localized English='Open another terminal', Chinese='新建此主机终端'}">
-             <FontIcon Glyph="&#xE710;" FontSize="12"/>
-            </Button>
-            <Button x:Name="DetailEditButton" Style="{StaticResource WorkspaceToolButtonStyle}" Click="EditProfile_Click" IsEnabled="False" ToolTipService.ToolTip="{local:Localized English='Edit host', Chinese='编辑主机'}" AutomationProperties.Name="{local:Localized English='Edit host', Chinese='编辑主机'}">
-             <FontIcon Glyph="&#xE70F;" FontSize="14"/>
-            </Button>
-            <Button x:Name="DeleteButton" Style="{StaticResource WorkspaceToolButtonStyle}" Click="DeleteProfile_Click" IsEnabled="False" ToolTipService.ToolTip="{local:Localized English='Delete host', Chinese='删除主机'}" AutomationProperties.Name="{local:Localized English='Delete host', Chinese='删除主机'}">
-             <FontIcon Glyph="&#xE74D;" Foreground="{ThemeResource DangerForegroundBrush}" FontSize="14"/>
-            </Button>
+            </Grid>
+
+            <!-- Crisp semantic metadata footer strip -->
+            <Border Grid.Row="1" Background="{ThemeResource WorkspaceSpotlightFooterBrush}" BorderBrush="{ThemeResource WorkspaceDividerBrush}" BorderThickness="0,1,0,0" CornerRadius="0,0,11,11" Padding="20,10">
+             <Grid ColumnSpacing="12">
+              <Grid.ColumnDefinitions>
+               <ColumnDefinition Width="Auto"/>
+               <ColumnDefinition Width="Auto"/>
+               <ColumnDefinition Width="*"/>
+              </Grid.ColumnDefinitions>
+              <StackPanel x:Name="SelectedHostChips" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"/>
+              <Border Grid.Column="1" Width="1" Height="14" Background="{ThemeResource WorkspaceDividerBrush}" VerticalAlignment="Center"/>
+              <TextBlock x:Name="SelectedHostMetadata" Grid.Column="2" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" HorizontalAlignment="Left"/>
+             </Grid>
+            </Border>
+           </Grid>
+         </Border>
+
+         <!-- First-run onboarding card -->
+         <Border x:Name="EmptyWelcomeCard" Padding="22,20" CornerRadius="12" Background="{ThemeResource WorkspaceCardBrush}" BorderBrush="{ThemeResource WorkspaceSubtleStrokeBrush}" BorderThickness="1">
+          <Grid ColumnSpacing="16">
+           <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="Auto"/>
+           </Grid.ColumnDefinitions>
+           <Border Width="46" Height="46" CornerRadius="11" Background="{ThemeResource SkySubtleBrush}" BorderBrush="{ThemeResource SkyBorderBrush}" BorderThickness="1">
+            <FontIcon Glyph="&#xE968;" FontSize="20" Foreground="{ThemeResource SkyAccentBrush}"/>
+           </Border>
+           <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
+            <TextBlock Text="{local:Localized English='Add your first SSH host', Chinese='添加第一台 SSH 主机'}" FontSize="17" FontWeight="SemiBold"/>
+            <TextBlock Text="{local:Localized English='Host profiles, keys and optional saved secrets stay local and encrypted with AES-256-GCM.', Chinese='主机配置、密钥与可选保存凭据均保存在本机，并使用 AES-256-GCM 加密。'}" FontSize="12.5" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
            </StackPanel>
+           <Button Grid.Column="2" Style="{StaticResource AccentButtonStyle}" Click="AddProfile_Click" Padding="16,8" VerticalAlignment="Center">
+            <StackPanel Orientation="Horizontal" Spacing="7">
+             <FontIcon Glyph="&#xE710;" FontSize="12"/>
+             <TextBlock Text="{local:Localized English='New connection', Chinese='新建连接'}" FontSize="13" FontWeight="SemiBold"/>
+            </StackPanel>
+           </Button>
           </Grid>
          </Border>
-         <Border x:Name="EmptyWelcomeCard" Padding="18,15" CornerRadius="8" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-          <StackPanel Spacing="5">
-           <TextBlock Text="{local:Localized English='Add your first SSH host', Chinese='添加第一台 SSH 主机'}" FontSize="17" FontWeight="SemiBold"/>
-           <TextBlock Text="{local:Localized English='Save a host address and sign-in method to connect.', Chinese='保存主机地址与认证方式，即可连接。'}" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-           <Button Style="{StaticResource AccentButtonStyle}" Content="{local:Localized English='New connection', Chinese='新建连接'}" Click="AddProfile_Click" Margin="0,5,0,0"/>
-          </StackPanel>
-         </Border>
-         <Border x:Name="NoSearchResultsCard" Visibility="Collapsed" Padding="18,15" CornerRadius="8" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-          <StackPanel Spacing="5">
-           <TextBlock Text="{local:Localized English='No matching hosts', Chinese='没有匹配的主机'}" FontSize="17" FontWeight="SemiBold"/>
-           <TextBlock Text="{local:Localized English='Search by host name, address, username or group.', Chinese='可按主机名、地址、用户名或分组搜索。'}" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-           <Button x:Name="ClearOverviewSearchButton" Style="{StaticResource OverviewActionButtonStyle}" Content="{local:Localized English='Clear search', Chinese='清除搜索'}" Click="ClearOverviewSearch_Click" Margin="0,5,0,0"/>
-          </StackPanel>
+
+         <!-- Empty search result card -->
+         <Border x:Name="NoSearchResultsCard" Visibility="Collapsed" Padding="22,18" CornerRadius="12" Background="{ThemeResource WorkspaceCardBrush}" BorderBrush="{ThemeResource WorkspaceSubtleStrokeBrush}" BorderThickness="1">
+          <Grid ColumnSpacing="16">
+           <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="Auto"/>
+           </Grid.ColumnDefinitions>
+           <Border Width="42" Height="42" CornerRadius="10" Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+            <FontIcon Glyph="&#xE721;" FontSize="18" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+           </Border>
+           <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+            <TextBlock Text="{local:Localized English='No matching hosts', Chinese='没有匹配的主机'}" FontSize="16" FontWeight="SemiBold"/>
+            <TextBlock Text="{local:Localized English='Search by host name, address, username or group.', Chinese='可按主机名、地址、用户名或分组搜索。'}" FontSize="12.5" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+           </StackPanel>
+           <Button x:Name="ClearOverviewSearchButton" Grid.Column="2" Style="{StaticResource OverviewActionButtonStyle}" Content="{local:Localized English='Clear search', Chinese='清除搜索'}" Click="ClearOverviewSearch_Click" Padding="14,7" VerticalAlignment="Center"/>
+          </Grid>
          </Border>
         </Grid>
 
-        <StackPanel x:Name="QuickLaunchSection" Spacing="7" Visibility="Collapsed">
+        <!-- Saved Hosts Fluent Card Grid (replaces sterile table) -->
+        <StackPanel x:Name="QuickLaunchSection" Spacing="10" Visibility="Collapsed">
          <Grid ColumnSpacing="10">
-          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-          <TextBlock Text="{local:Localized English='Saved hosts', Chinese='已保存主机'}" FontSize="16" FontWeight="SemiBold"/>
-          <TextBlock x:Name="ProfileCountText" Grid.Column="1" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
+          <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+           <TextBlock Text="{local:Localized English='Saved hosts', Chinese='已保存主机'}" FontSize="15.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+           <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}" CornerRadius="8" Padding="8,2" VerticalAlignment="Center">
+            <TextBlock x:Name="ProfileCountText" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+           </Border>
+          </StackPanel>
          </Grid>
          <ItemsRepeater x:Name="QuickLaunchRepeater">
-          <ItemsRepeater.Layout><StackLayout Spacing="4"/></ItemsRepeater.Layout>
+          <ItemsRepeater.Layout>
+           <UniformGridLayout MinItemWidth="276" MinColumnSpacing="12" MinRowSpacing="12" ItemsStretch="Fill"/>
+          </ItemsRepeater.Layout>
           <ItemsRepeater.ItemTemplate>
            <DataTemplate>
-            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="6" Padding="10,5">
-             <Grid ColumnSpacing="7">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-              <Button Style="{StaticResource WorkspaceToolButtonStyle}" Tag="{Binding}" Click="QuickCardConnect_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="4,2" ToolTipService.ToolTip="{Binding PrimaryCardActionText}" AutomationProperties.Name="{Binding QuickConnectActionName}">
-               <Grid ColumnSpacing="10">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                <FontIcon Glyph="&#xE968;" FontSize="16" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
-                 <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                 <TextBlock Text="{Binding Endpoint}" FontFamily="Consolas" FontSize="11.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
-                </StackPanel>
-                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                 <Ellipse Visibility="{Binding StatusBadgeVisibility}" Width="6" Height="6" Fill="{Binding StatusBadgeBrush}" ToolTipService.ToolTip="{Binding StatusLabel}"/>
-                 <TextBlock Text="{Binding PrimaryCardActionText}" FontSize="12" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
-                </StackPanel>
+            <Border Background="{ThemeResource WorkspaceCardBrush}" BorderBrush="{Binding CardBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="16,14" Tag="{Binding}" Tapped="QuickCard_Tapped">
+             <Grid RowSpacing="11">
+              <Grid.RowDefinitions>
+               <RowDefinition Height="Auto"/>
+               <RowDefinition Height="Auto"/>
+               <RowDefinition Height="Auto"/>
+              </Grid.RowDefinitions>
+
+              <!-- Card Header: colored Fluent avatar + name/endpoint + live status pill -->
+              <Grid ColumnSpacing="11">
+               <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="36"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+               </Grid.ColumnDefinitions>
+               <Grid Width="36" Height="36">
+                <Border Width="34" Height="34" CornerRadius="9" Background="{Binding HostAccentFillBrush}" BorderBrush="{Binding HostAccentBorderBrush}" BorderThickness="1">
+                 <FontIcon Glyph="&#xE968;" FontSize="15.5" Foreground="{Binding HostAccentBrush}"/>
+                </Border>
+                <Border Visibility="{Binding StatusBadgeVisibility}" Width="11" Height="11" CornerRadius="5.5" HorizontalAlignment="Right" VerticalAlignment="Bottom" Background="{ThemeResource WorkspaceCardBrush}" Padding="2">
+                 <Ellipse Fill="{Binding StatusBadgeBrush}"/>
+                </Border>
                </Grid>
-              </Button>
-              <Button Grid.Column="1" Visibility="{Binding ActiveActionsVisibility}" Style="{StaticResource WorkspaceToolButtonStyle}" Tag="{Binding}" Click="RowDisconnect_Click" ToolTipService.ToolTip="{local:Localized English='Disconnect', Chinese='断开连接'}" AutomationProperties.Name="{local:Localized English='Disconnect', Chinese='断开连接'}">
-               <FontIcon Glyph="&#xE7E8;" FontSize="13" Foreground="{ThemeResource DangerForegroundBrush}"/>
-              </Button>
-              <Button Grid.Column="2" Style="{StaticResource WorkspaceToolButtonStyle}" Tag="{Binding}" Click="QuickCardEdit_Click" ToolTipService.ToolTip="{local:Localized English='Edit host', Chinese='编辑主机'}" AutomationProperties.Name="{local:Localized English='Edit host', Chinese='编辑主机'}">
-               <FontIcon Glyph="&#xE70F;" FontSize="13"/>
-              </Button>
+               <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Name}"/>
+                <TextBlock Text="{Binding Endpoint}" FontFamily="Consolas" FontSize="11.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Endpoint}"/>
+               </StackPanel>
+               <Border Grid.Column="2" Visibility="{Binding StatusBadgeVisibility}" Background="{Binding StatusPillFillBrush}" BorderBrush="{Binding StatusBadgeBrush}" BorderThickness="1" CornerRadius="10" Padding="7,2" VerticalAlignment="Top">
+                <TextBlock Text="{Binding StatusLabel}" FontSize="10.5" FontWeight="SemiBold" Foreground="{Binding StatusBadgeBrush}"/>
+               </Border>
+              </Grid>
+
+              <!-- Semantic metadata pills -->
+              <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="6">
+               <Border Background="{Binding AuthTagFillBrush}" CornerRadius="5" Padding="7,2">
+                <TextBlock Text="{Binding AuthTag}" FontSize="11" FontWeight="SemiBold" Foreground="{Binding AuthTagForegroundBrush}"/>
+               </Border>
+               <Border Visibility="{Binding SavedSecretVisibility}" Background="{ThemeResource VaultBadgeFillBrush}" CornerRadius="5" Padding="7,2">
+                <StackPanel Orientation="Horizontal" Spacing="4">
+                 <FontIcon Glyph="&#xE72E;" FontSize="9.5" Foreground="{ThemeResource VaultBadgeForegroundBrush}"/>
+                 <TextBlock Text="{local:Localized English='Saved', Chinese='已加密保存'}" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource VaultBadgeForegroundBrush}"/>
+                </StackPanel>
+               </Border>
+               <Border Visibility="{Binding TmuxTagVisibility}" Background="{ThemeResource VioletSubtleBrush}" CornerRadius="5" Padding="7,2">
+                <TextBlock Text="{Binding TmuxTag}" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource VioletAccentBrush}"/>
+               </Border>
+              </StackPanel>
+
+              <!-- Card Footer Actions -->
+              <Grid Grid.Row="2" ColumnSpacing="6">
+               <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+               </Grid.ColumnDefinitions>
+               <Button Style="{StaticResource OverviewActionButtonStyle}" HorizontalAlignment="Stretch" Tag="{Binding}" Click="QuickCardConnect_Click" Padding="10,6" ToolTipService.ToolTip="{Binding QuickConnectActionName}" AutomationProperties.Name="{Binding QuickConnectActionName}">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                 <FontIcon Glyph="&#xE768;" FontSize="11" Foreground="{ThemeResource AccentMintBrush}"/>
+                 <TextBlock Text="{Binding PrimaryCardActionText}" FontSize="12" FontWeight="SemiBold"/>
+                </StackPanel>
+               </Button>
+               <Button Grid.Column="1" Visibility="{Binding ActiveActionsVisibility}" Style="{StaticResource WorkspaceDangerButtonStyle}" Tag="{Binding}" Click="RowDisconnect_Click" Padding="9,6" ToolTipService.ToolTip="{local:Localized English='Disconnect', Chinese='断开连接'}" AutomationProperties.Name="{local:Localized English='Disconnect', Chinese='断开连接'}">
+                <FontIcon Glyph="&#xE7E8;" FontSize="12"/>
+               </Button>
+               <Button Grid.Column="2" Style="{StaticResource OverviewActionButtonStyle}" Tag="{Binding}" Click="QuickCardEdit_Click" Padding="8,6" ToolTipService.ToolTip="{local:Localized English='Edit host', Chinese='编辑主机'}" AutomationProperties.Name="{local:Localized English='Edit host', Chinese='编辑主机'}">
+                <FontIcon Glyph="&#xE70F;" FontSize="12"/>
+               </Button>
+              </Grid>
              </Grid>
             </Border>
            </DataTemplate>
@@ -376,37 +548,70 @@
          </ItemsRepeater>
         </StackPanel>
 
-        <Grid x:Name="OverviewSummary" ColumnSpacing="6" SizeChanged="OverviewSummary_SizeChanged">
-         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-         <Button Grid.Column="0" Style="{StaticResource OverviewStatisticButtonStyle}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" CornerRadius="6" Padding="10,6" Click="OverviewHostsTile_Click">
-          <Grid ColumnSpacing="8">
-           <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-           <FontIcon Glyph="&#xE756;" FontSize="13" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-           <StackPanel Grid.Column="1" Spacing="0">
+        <!-- Live Workspace Status Bento Strip (3 crisp interactive Fluent cards) -->
+        <Grid x:Name="OverviewSummary" ColumnSpacing="12" RowSpacing="10" SizeChanged="OverviewSummary_SizeChanged">
+         <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="*"/>
+         </Grid.ColumnDefinitions>
+         <Grid.RowDefinitions>
+          <RowDefinition Height="Auto"/>
+          <RowDefinition Height="Auto"/>
+          <RowDefinition Height="Auto"/>
+         </Grid.RowDefinitions>
+
+         <Button Grid.Column="0" AutomationProperties.Name="{local:Localized English='Sessions', Chinese='会话'}" AutomationProperties.ItemStatus="{Binding Text, ElementName=OverviewHostsValue}" Style="{StaticResource OverviewStatisticButtonStyle}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="14,12" Click="OverviewHostsTile_Click">
+          <Grid ColumnSpacing="12">
+           <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="Auto"/>
+           </Grid.ColumnDefinitions>
+           <Border Width="36" Height="36" CornerRadius="9" Background="{ThemeResource SkySubtleBrush}" BorderBrush="{ThemeResource SkyBorderBrush}" BorderThickness="1">
+            <FontIcon Glyph="&#xE756;" FontSize="15" Foreground="{ThemeResource SkyAccentBrush}"/>
+           </Border>
+           <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
             <TextBlock Text="{local:Localized English='Sessions', Chinese='会话'}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="11"/>
-            <TextBlock x:Name="OverviewHostsValue" FontSize="12" TextTrimming="CharacterEllipsis"/>
+            <TextBlock x:Name="OverviewHostsValue" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" TextTrimming="CharacterEllipsis"/>
            </StackPanel>
+           <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="10" Foreground="{ThemeResource TextFillColorTertiaryBrush}" VerticalAlignment="Center"/>
           </Grid>
          </Button>
-         <Button Grid.Column="1" Style="{StaticResource OverviewStatisticButtonStyle}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" CornerRadius="6" Padding="10,6" Click="OverviewVaultTile_Click">
-          <Grid ColumnSpacing="8">
-           <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-           <FontIcon Glyph="&#xE72E;" FontSize="13" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-           <StackPanel Grid.Column="1" Spacing="0">
+
+         <Button Grid.Column="1" AutomationProperties.Name="{local:Localized English='Credential vault', Chinese='凭据保险库'}" AutomationProperties.ItemStatus="{Binding Text, ElementName=OverviewVaultValue}" Style="{StaticResource OverviewStatisticButtonStyle}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="14,12" Click="OverviewVaultTile_Click">
+          <Grid ColumnSpacing="12">
+           <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="Auto"/>
+           </Grid.ColumnDefinitions>
+           <Border Width="36" Height="36" CornerRadius="9" Background="{ThemeResource VaultBadgeFillBrush}" BorderBrush="{ThemeResource VaultBadgeBorderBrush}" BorderThickness="1">
+            <FontIcon Glyph="&#xE72E;" FontSize="15" Foreground="{ThemeResource VaultBadgeForegroundBrush}"/>
+           </Border>
+           <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
             <TextBlock Text="{local:Localized English='Credential vault', Chinese='凭据保险库'}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="11"/>
-            <TextBlock x:Name="OverviewVaultValue" FontSize="12" TextTrimming="CharacterEllipsis"/>
+            <TextBlock x:Name="OverviewVaultValue" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" TextTrimming="CharacterEllipsis"/>
            </StackPanel>
+           <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="10" Foreground="{ThemeResource TextFillColorTertiaryBrush}" VerticalAlignment="Center"/>
           </Grid>
          </Button>
-         <Button Grid.Column="2" Style="{StaticResource OverviewStatisticButtonStyle}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" CornerRadius="6" Padding="10,6" Click="OverviewProfileTile_Click">
-          <Grid ColumnSpacing="8">
-           <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-           <FontIcon Glyph="&#xE8B7;" FontSize="13" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-           <StackPanel Grid.Column="1" Spacing="0">
+
+         <Button Grid.Column="2" AutomationProperties.Name="{local:Localized English='Workspace profile', Chinese='工作区配置'}" AutomationProperties.ItemStatus="{Binding Text, ElementName=OverviewProfileValue}" Style="{StaticResource OverviewStatisticButtonStyle}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="14,12" Click="OverviewProfileTile_Click">
+          <Grid ColumnSpacing="12">
+           <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="Auto"/>
+           </Grid.ColumnDefinitions>
+           <Border Width="36" Height="36" CornerRadius="9" Background="{ThemeResource VioletSubtleBrush}" BorderBrush="{ThemeResource VioletBorderBrush}" BorderThickness="1">
+            <FontIcon Glyph="&#xE8B7;" FontSize="15" Foreground="{ThemeResource VioletAccentBrush}"/>
+           </Border>
+           <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
             <TextBlock Text="{local:Localized English='Workspace profile', Chinese='工作区配置'}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="11"/>
-            <TextBlock x:Name="OverviewProfileValue" FontSize="12" TextTrimming="CharacterEllipsis"/>
+            <TextBlock x:Name="OverviewProfileValue" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" TextTrimming="CharacterEllipsis"/>
            </StackPanel>
+           <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="10" Foreground="{ThemeResource TextFillColorTertiaryBrush}" VerticalAlignment="Center"/>
           </Grid>
          </Button>
         </Grid>
@@ -414,7 +619,7 @@
       </ScrollViewer>
 
       <!-- Active tabbed terminals view -->
-      <Grid x:Name="SessionsView" Visibility="Collapsed" Background="{ThemeResource WorkspaceSurfaceBrush}">
+      <Grid x:Name="SessionsView" Visibility="Collapsed">
        <TabView x:Name="SessionTabs" VerticalAlignment="Stretch" HorizontalAlignment="Stretch" TabWidthMode="SizeToContent" IsAddTabButtonVisible="True" Padding="8,8,8,0" AddTabButtonClick="SessionTabs_AddTabButtonClick" TabCloseRequested="SessionTabs_TabCloseRequested" SelectionChanged="SessionTabs_SelectionChanged" CanDragTabs="True" CanReorderTabs="True"/>
       </Grid>
      </Grid>

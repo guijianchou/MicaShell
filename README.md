@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/guijianchou/MicaShell/actions/workflows/ci.yml/badge.svg)](https://github.com/guijianchou/MicaShell/actions/workflows/ci.yml)
 
-**MicaShell 0.7.0** is a Windows 11 SSH workspace built with WinUI 3 and Mica. It brings encrypted host profiles, terminal tabs, SFTP and live server monitoring into one window.
+**MicaShell 0.8.0** is a Windows 11 SSH workspace built with WinUI 3 and MicaAlt. It brings encrypted host profiles, terminal tabs, SFTP and live server monitoring into one window.
 
 Project repository: [guijianchou/MicaShell](https://github.com/guijianchou/MicaShell).
 
@@ -33,7 +33,7 @@ Publishing stages a complete build before replacing the output and preserves por
 
 - **Host selection and connections.** Find a saved host by name, address, username or group. Selecting a host with an open tab returns to that terminal. For other hosts, Overview shows the host details, a copyable `user@host:port` address and a **Connect** action. Below the saved-host list, a compact summary shows sessions, vault protection and the workspace profile. The **+** menu opens another session.
 - **Encrypted Config & Credential Vault (`AES-256-GCM`)**: All sensitive files in `config\` (`connections.json` with hosts, usernames, and SSH key paths; `known-hosts.json`; and optional `credentials.vault` for saved passwords, key passphrases, or imported SSH private keys) are encrypted on disk with authenticated AES-256-GCM. By default the 256-bit vault key is protected by Windows DPAPI (`CurrentUser`); enable a **Master Password** in **Settings → Storage & data** (PBKDF2-HMAC-SHA256, 600,000 iterations + DEK rotation) to prevent even other local apps running under your Windows account from decrypting your config.
-- **Native WinUI 3 workspace.** The title bar and collapsible sidebar expose standard Windows 11 Mica. Overview cards and Settings controls use neutral WinUI surfaces in light and dark themes. The system accent marks selections and primary actions. Session indicators and telemetry retain their status colors.
+- **Native WinUI 3 & MicaAlt workspace.** The title bar and collapsible sidebar expose Windows 11 `MicaAlt`, paired with a floating frosted workspace canvas, translucent Spotlight and Saved Hosts Fluent card grid, curated per-host accent colors, interactive workspace status tiles, and full `HighContrast` support. Session indicators and telemetry retain distinct semantic colors.
 - **Tabbed xterm.js Terminal**: UTF-8, ANSI, alternate screen, mouse reporting, accurate `FitAddon` viewport sizing without bottom clipping, automatic keyboard focus handoff across tabs, native WinUI 3 right-click context menu (**Copy**, **Paste**, **Select all**, **Clear terminal**), and terminal clipboard keys (`Ctrl+C` copies selection or sends interrupt; `Ctrl+V` pastes; `Ctrl+Shift+C/V` and `Ctrl+Insert`/`Shift+Insert` copy/paste). SSH contents retain the fixed **Consolas** monospace stack and configurable terminal size. **Settings → Appearance → Interface font** selects **System Default** or **Noto Sans SC** for native GUI text, with immediate application and local fallback. The light terminal uses transparent WebView/xterm and WinUI composition bridge that reveal the window’s Mica material; its toolbar, SFTP and server panels use subtle neutral translucent layers. Frontend resource origins change with their content to avoid reusing stale cached styles. No app-level keyboard shortcuts hijack shell keys.
 - **Session controls.** Each terminal toolbar and tab menu offers **Reconnect**, **Disconnect** and **Close**. After an authentication error, **Reconnect** lets you correct the username, authentication method, key source or passphrase in the same tab. If you choose to save the corrected credentials, the app writes them after a successful connection.
 - **Recoverable host updates.** Host profiles and saved credentials are committed together. Each connection reads both from the same saved version. If a host changes address before the connection opens, select it again. If you change or clear a saved credential during connection, the pending session preserves that newer change. After an interrupted save, the workspace finishes the pending update before accepting edits.
@@ -100,11 +100,11 @@ Hosted CI checks do not replace the local Windows 11 native GUI smoke tests for 
 The [Release workflow](https://github.com/guijianchou/MicaShell/actions/workflows/release.yml) runs the same checks for a version tag before creating and publishing a GitHub Release. The tag must be `v` followed by the version in `TerminalSsh.App.csproj`, with a matching `CHANGELOG.md` section. For the current version:
 
 ```powershell
-git tag v0.7.0
-git push origin v0.7.0
+git tag v0.8.0
+git push origin v0.8.0
 ```
 
-At publication, the workflow attaches `MicaShell-0.7.0-win-x64.zip` and `SHA256SUMS.txt`, with release notes taken from the changelog. The ZIP includes both READMEs, runtime dependencies, XAML and terminal assets; packaging rejects user data, configuration, caches, logs, and test inputs, and excludes debugging symbols. WebView2 Runtime remains a prerequisite. A manual run for an existing tag keeps the Release as a draft by default; clear **Keep the release as a draft** to publish it. Reruns can update an existing draft; published releases are not overwritten.
+At publication, the workflow attaches `MicaShell-0.8.0-win-x64.zip` and `SHA256SUMS.txt`, with release notes taken from the changelog. The ZIP includes both READMEs, runtime dependencies, XAML and terminal assets; packaging rejects user data, configuration, caches, logs, and test inputs, and excludes debugging symbols. WebView2 Runtime remains a prerequisite. A manual run for an existing tag keeps the Release as a draft by default; clear **Keep the release as a draft** to publish it. Reruns can update an existing draft; published releases are not overwritten.
 
 ## Project Structure
 

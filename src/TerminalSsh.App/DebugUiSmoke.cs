@@ -426,6 +426,32 @@ public sealed partial class MainWindow
         _allProfiles.Add(staging);
         RefreshProfiles(host.Id);
         var normalSize = AppWindow.Size;
+        var reports = new List<object>();
+        try
+        {
+            foreach (var (width, height, sidebar) in new[]
+            {
+                (1526, 1018, true), (2100, 1050, true), (2100, 1050, false),
+                (900, 650, false), (900, 650, true), (1526, 1018, true)
+            })
+            {
+                AppWindow.Resize(new Windows.Graphics.SizeInt32(width, height));
+                if (_sidebarOpen != sidebar) ToggleSidebar_Click(SidebarToggleButton, new RoutedEventArgs());
+                await Task.Delay(250);
+                Root.UpdateLayout();
+                var report = InspectOverviewWindowEdges(out var failures);
+                reports.Add(report);
+                await File.WriteAllTextAsync(Path.Combine(App.DataDirectory, "overview-window-bounds.json"),
+                    JsonSerializer.Serialize(reports, new JsonSerializerOptions { WriteIndented = true }));
+                if (failures.Count > 0)
+                    throw new InvalidOperationException($"Overview at {width}x{height}, sidebar={sidebar}: " + string.Join(" | ", failures));
+            }
+        }
+        finally
+        {
+            AppWindow.Resize(normalSize);
+            if (!_sidebarOpen) ToggleSidebar_Click(SidebarToggleButton, new RoutedEventArgs());
+        }
         foreach (var (mode, theme) in new[] { ("light", ElementTheme.Light), ("dark", ElementTheme.Dark) })
         {
             await SavePreferencesAsync(_preferences with { Theme = mode });
@@ -475,6 +501,52 @@ public sealed partial class MainWindow
         await WaitForStateAsync(() => _visibleProfiles.Count == 2 && SelectedProfile?.Id == staging.Id &&
             QuickLaunchSection.Visibility == Visibility.Visible && SelectedHostCard.Visibility == Visibility.Visible &&
             NoSearchResultsCard.Visibility == Visibility.Collapsed && SearchBox.Text.Length == 0, "restored search selection");
+    }
+
+    private object InspectOverviewWindowEdges(out List<string> failures)
+    {
+        var errors = new List<string>();
+        var bounds = new Dictionary<string, double[]>();
+        var frame = Bounds(MainContentFrame);
+        var left = Math.Max(0, frame.X);
+        var right = Math.Min(Root.ActualWidth, frame.Right);
+        if (frame.X < -1 || frame.Right > Root.ActualWidth + 1)
+            errors.Add($"MainContentFrame [{frame.X:F0},{frame.Right:F0}] outside client [0,{Root.ActualWidth:F0}]");
+        var header = (Grid)((StackPanel)NewConnectionButton.Parent).Parent;
+        Check("header", header, section: true);
+        Check("selected host", SelectedHostCard, section: true);
+        Check("saved hosts", QuickLaunchSection, section: true);
+        Check("summary", OverviewSummary, section: true);
+        Check("connect", DetailConnectButton);
+        Check("edit", DetailEditButton);
+        Check("delete", DeleteButton);
+        Check("copy", CopyEndpointButton);
+        foreach (var (button, i) in SmokeVisualDescendants<Button>(header).Select((button, i) => (button, i)))
+            Check($"toolbar {i}", button);
+        foreach (var (button, i) in OverviewSummary.Children.OfType<Button>().Select((button, i) => (button, i)))
+            Check($"summary {i}", button);
+        for (var i = 0; i < _visibleProfiles.Count; i++)
+        {
+            if (QuickLaunchRepeater.TryGetElement(i) is not FrameworkElement row)
+                throw new InvalidOperationException($"Expected visible host row {i} in two-host window geometry fixture");
+            foreach (var (button, j) in SmokeVisualDescendants<Button>(row).Where(item => item.Visibility == Visibility.Visible).Select((button, j) => (button, j)))
+                Check($"host row {i} action {j}", button);
+        }
+        failures = errors;
+        return new { window = new { AppWindow.Size.Width, AppWindow.Size.Height }, sidebar = _sidebarOpen,
+            scale = Root.XamlRoot.RasterizationScale, rootWidth = Root.ActualWidth, frame = new[] { frame.X, frame.Right }, bounds, errors };
+
+        Windows.Foundation.Rect Bounds(FrameworkElement element) => element.TransformToVisual(Root).TransformBounds(
+            new Windows.Foundation.Rect(0, 0, element.ActualWidth, element.ActualHeight));
+        void Check(string label, FrameworkElement element, bool section = false)
+        {
+            var rect = Bounds(element);
+            bounds.Add(label, [rect.X, rect.Right]);
+            if (rect.Width <= 0 || rect.X < left - 1 || rect.Right > right + 1)
+                errors.Add($"{label} [{rect.X:F0},{rect.Right:F0}] outside visible [{left:F0},{right:F0}]");
+            if (section && (rect.X - left < 8 || rect.X - left > 48 || right - rect.Right < 8 || right - rect.Right > 48))
+                errors.Add($"{label} has unexpected left/right insets {rect.X - left:F0}/{right - rect.Right:F0} DIP");
+        }
     }
 
     private async Task VerifyOverviewLayoutAsync(string size, ConnectionProfile host)
@@ -540,37 +612,46 @@ public sealed partial class MainWindow
 
     private async Task VerifyWorkspaceMaterialsAsync()
     {
-        if (SystemBackdrop is not MicaBackdrop { Kind: Microsoft.UI.Composition.SystemBackdrops.MicaKind.Base })
-            throw new InvalidOperationException("The workspace window does not use Mica Base");
-        var mappings = new Dictionary<string, string>
+        if (SystemBackdrop is not MicaBackdrop { Kind: Microsoft.UI.Composition.SystemBackdrops.MicaKind.BaseAlt })
+            throw new InvalidOperationException("The workspace window does not use Mica BaseAlt");
+        var keys = new[]
         {
-            ["WorkspaceSurfaceBrush"] = "LayerFillColorDefaultBrush",
-            ["TabViewItemHeaderBackgroundSelected"] = "LayerFillColorDefaultBrush",
-            ["WorkspaceElevatedBrush"] = "CardBackgroundFillColorDefaultBrush",
-            ["WorkspaceCardBrush"] = "CardBackgroundFillColorDefaultBrush",
-            ["SettingsCardBrush"] = "CardBackgroundFillColorDefaultBrush",
-            ["WorkspacePanelBrush"] = "SubtleFillColorTransparentBrush",
-            ["WorkspaceInspectorBrush"] = "SubtleFillColorTransparentBrush",
-            ["WorkspaceFooterBrush"] = "SubtleFillColorTransparentBrush",
-            ["WorkspaceCardHoverBrush"] = "SubtleFillColorSecondaryBrush"
+            "WorkspaceSurfaceBrush", "TabViewItemHeaderBackgroundSelected", "WorkspaceCanvasBorderBrush",
+            "WorkspaceElevatedBrush", "WorkspaceCardBrush", "SettingsCardBrush", "WorkspaceCardHoverBrush",
+            "WorkspacePanelBrush", "WorkspaceInspectorBrush", "WorkspaceFooterBrush",
+            "WorkspaceSubtleStrokeBrush", "WorkspaceInputBrush", "WorkspaceSpotlightBorderBrush",
+            "SubtleFillColorTransparentBrush"
         };
-        var colors = InspectThemeBrushes(mappings.Keys.Concat(mappings.Values));
-        foreach (var (key, systemKey) in mappings)
-            if (colors[key] != colors[systemKey])
-                throw new InvalidOperationException($"{key} resolved to {colors[key]}, expected {systemKey} ({colors[systemKey]})");
+        var colors = InspectThemeBrushes(keys);
+        if (colors["WorkspaceSurfaceBrush"] != colors["TabViewItemHeaderBackgroundSelected"])
+            throw new InvalidOperationException("Selected tab header must match WorkspaceSurfaceBrush");
+        foreach (var key in new[] { "WorkspaceElevatedBrush", "WorkspaceCardBrush", "SettingsCardBrush" })
+            if (colors[key] != colors["WorkspaceCardBrush"])
+                throw new InvalidOperationException($"{key} resolved to {colors[key]}, expected WorkspaceCardBrush ({colors["WorkspaceCardBrush"]})");
+        foreach (var key in new[] { "WorkspacePanelBrush", "WorkspaceInspectorBrush", "WorkspaceFooterBrush" })
+            if (colors[key] != colors["SubtleFillColorTransparentBrush"])
+                throw new InvalidOperationException($"{key} resolved to {colors[key]}, expected transparent ({colors["SubtleFillColorTransparentBrush"]})");
+        foreach (var translucentKey in new[] { "WorkspaceSurfaceBrush", "WorkspaceCardBrush", "WorkspaceInputBrush" })
+        {
+            var alpha = Convert.ToByte(colors[translucentKey].Substring(1, 2), 16);
+            if (alpha is 0 or 255)
+                throw new InvalidOperationException($"{translucentKey} ({colors[translucentKey]}) must remain translucent over MicaAlt");
+        }
         await File.WriteAllTextAsync(Path.Combine(App.DataDirectory, $"{CurrentThemeName}-workspace-materials.json"),
             JsonSerializer.Serialize(colors, new JsonSerializerOptions { WriteIndented = true }));
     }
 
     private async Task VerifyOverviewPaletteAsync()
     {
-        const string card = "CardBackgroundFillColorDefaultBrush", stroke = "CardStrokeColorDefaultBrush";
-        const string primary = "TextFillColorPrimaryBrush", secondary = "TextFillColorSecondaryBrush", subtle = "SubtleFillColorSecondaryBrush";
-        var system = InspectThemeBrushes([card, stroke, primary, secondary, subtle, "SubtleFillColorTransparentBrush", "LayerFillColorDefaultBrush", "SubtleFillColorTertiaryBrush"]);
+        const string surface = "WorkspaceSurfaceBrush", canvasStroke = "WorkspaceCanvasBorderBrush";
+        const string card = "WorkspaceCardBrush", stroke = "WorkspaceSubtleStrokeBrush";
+        const string input = "WorkspaceInputBrush", spotlightStroke = "WorkspaceSpotlightBorderBrush";
+        const string primary = "TextFillColorPrimaryBrush", secondary = "TextFillColorSecondaryBrush";
+        var palette = InspectThemeBrushes([surface, canvasStroke, card, stroke, input, spotlightStroke, primary, secondary]);
         var observed = new Dictionary<string, string>();
-        Check("mainSurface", MainContentFrame.Background, "SubtleFillColorTransparentBrush");
-        Check("sessionSurface", SessionsView.Background, "LayerFillColorDefaultBrush");
-        Check("sidebar.search", SearchBox.Background, "SubtleFillColorTertiaryBrush");
+        Check("mainSurface", MainContentFrame.Background, surface);
+        Check("mainSurface.stroke", MainContentFrame.BorderBrush, canvasStroke);
+        Check("sidebar.search", SearchBox.Background, input);
         foreach (var (name, label) in new[] { ("hosts", OverviewHostsValue), ("vault", OverviewVaultValue), ("profile", OverviewProfileValue) })
         {
             DependencyObject? parent = label;
@@ -583,28 +664,42 @@ public sealed partial class MainWindow
                 text != label && text.Text.Length > 1 && !string.IsNullOrWhiteSpace(text.Text));
             Check(name + ".caption", caption.Foreground, secondary);
         }
-        Check("selectedHost.fill", SelectedHostCard.Background, card);
-        Check("selectedHost.stroke", SelectedHostCard.BorderBrush, stroke);
+        if (SelectedHostCard.Background is not LinearGradientBrush spotlight || spotlight.GradientStops.Count < 2 ||
+            spotlight.GradientStops.Any(stop => stop.Color.A is 0 or 255))
+            throw new InvalidOperationException("SelectedHostCard must use a translucent frosted Mica spotlight gradient");
+        observed.Add("selectedHost.fill", string.Join("->", spotlight.GradientStops.Select(stop => $"#{stop.Color.A:X2}{stop.Color.R:X2}{stop.Color.G:X2}{stop.Color.B:X2}")));
+        Check("selectedHost.stroke", SelectedHostCard.BorderBrush, spotlightStroke);
+        var selected = SelectedProfile ?? throw new InvalidOperationException("Missing selected host");
         var cards = _visibleProfiles.Select((row, index) => QuickLaunchRepeater.TryGetElement(index)).OfType<Border>().ToArray();
         if (cards.Length == 0) throw new InvalidOperationException("No realized quick-launch host cards");
         for (var i = 0; i < cards.Length; i++)
         {
             Check($"quickHost.{i}.fill", cards[i].Background, card);
-            Check($"quickHost.{i}.stroke", cards[i].BorderBrush, stroke);
+            if (_visibleProfiles[i].Profile.Id == selected.Id)
+            {
+                var selectedBorder = BrushColor(cards[i].BorderBrush, $"quickHost.{i}.stroke");
+                if (selectedBorder == palette[stroke])
+                    throw new InvalidOperationException("The selected quick-launch card should show its host accent border");
+                observed.Add($"quickHost.{i}.stroke", selectedBorder);
+            }
+            else
+            {
+                Check($"quickHost.{i}.stroke", cards[i].BorderBrush, stroke);
+            }
         }
         Check("selectedHost.metadata", SelectedHostMetadata.Foreground, secondary);
-        var selected = SelectedProfile ?? throw new InvalidOperationException("Missing selected host");
+        var chipTexts = string.Join(" ", SmokeVisualDescendants<TextBlock>(SelectedHostChips).Select(text => text.Text));
         if (SelectedHostMetadata.TextWrapping == TextWrapping.NoWrap ||
-            SelectedHostMetadata.Text.Contains("tmux", StringComparison.OrdinalIgnoreCase) != selected.UseTmux ||
+            chipTexts.Contains("tmux", StringComparison.OrdinalIgnoreCase) != selected.UseTmux ||
             !SelectedHostMetadata.Text.Contains(selected.KeepAliveSeconds.ToString(), StringComparison.Ordinal))
-            throw new InvalidOperationException("Selected host metadata must wrap and show its keepalive and tmux settings");
+            throw new InvalidOperationException("Selected host footer must wrap and show its keepalive and tmux settings");
         await File.WriteAllTextAsync(Path.Combine(App.DataDirectory, $"overview-palette-{CurrentThemeName}.json"),
             JsonSerializer.Serialize(observed, new JsonSerializerOptions { WriteIndented = true }));
 
         void Check(string element, Brush brush, string key)
         {
             var actual = BrushColor(brush, element);
-            if (actual != system[key]) throw new InvalidOperationException($"{element} is {actual}, expected {key} ({system[key]})");
+            if (actual != palette[key]) throw new InvalidOperationException($"{element} is {actual}, expected {key} ({palette[key]})");
             observed.Add(element, actual);
         }
     }

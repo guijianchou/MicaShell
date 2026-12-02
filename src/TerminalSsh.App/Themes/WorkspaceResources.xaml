@@ -3,105 +3,149 @@
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
  <ResourceDictionary.ThemeDictionaries>
   <ResourceDictionary x:Key="Dark">
-   <StaticResource x:Key="SettingsCardBrush" ResourceKey="CardBackgroundFillColorDefaultBrush"/>
-   <StaticResource x:Key="WorkspaceSurfaceBrush" ResourceKey="LayerFillColorDefaultBrush"/>
-   <StaticResource x:Key="WorkspaceElevatedBrush" ResourceKey="CardBackgroundFillColorDefaultBrush"/>
+   <!-- Refined MicaAlt glass layering (Dark): smoked sapphire-obsidian translucent canvas lets
+        desktop MicaAlt ambient hue shine through while frosted cool-glass cards lift cleanly off it. -->
+   <SolidColorBrush x:Key="WorkspaceSurfaceBrush" Color="#58151B26"/>
+   <SolidColorBrush x:Key="WorkspaceCanvasBorderBrush" Color="#24CBD5E1"/>
+   <SolidColorBrush x:Key="WorkspaceElevatedBrush" Color="#14E2E8F0"/>
+   <SolidColorBrush x:Key="WorkspaceCardBrush" Color="#14E2E8F0"/>
+   <SolidColorBrush x:Key="SettingsCardBrush" Color="#14E2E8F0"/>
+   <SolidColorBrush x:Key="WorkspaceCardHoverBrush" Color="#20E2E8F0"/>
    <StaticResource x:Key="WorkspacePanelBrush" ResourceKey="SubtleFillColorTransparentBrush"/>
    <StaticResource x:Key="WorkspaceInspectorBrush" ResourceKey="SubtleFillColorTransparentBrush"/>
-   <StaticResource x:Key="WorkspaceCardBrush" ResourceKey="CardBackgroundFillColorDefaultBrush"/>
-   <StaticResource x:Key="WorkspaceCardHoverBrush" ResourceKey="SubtleFillColorSecondaryBrush"/>
    <StaticResource x:Key="WorkspaceFooterBrush" ResourceKey="SubtleFillColorTransparentBrush"/>
-   <StaticResource x:Key="WorkspaceDividerBrush" ResourceKey="DividerStrokeColorDefaultBrush"/>
-   <StaticResource x:Key="WorkspaceSubtleStrokeBrush" ResourceKey="CardStrokeColorDefaultBrush"/>
+   <SolidColorBrush x:Key="WorkspaceDividerBrush" Color="#1ACBD5E1"/>
+   <SolidColorBrush x:Key="WorkspaceSubtleStrokeBrush" Color="#1EE2E8F0"/>
+   <SolidColorBrush x:Key="WorkspaceSegmentTrackBrush" Color="#340B1018"/>
+   <SolidColorBrush x:Key="WorkspaceSegmentActiveBrush" Color="#22E2E8F0"/>
+   <SolidColorBrush x:Key="WorkspaceInputBrush" Color="#16E2E8F0"/>
+   <SolidColorBrush x:Key="WorkspaceControlBrush" Color="#16E2E8F0"/>
+   <LinearGradientBrush x:Key="WorkspaceSpotlightBrush" StartPoint="0,0" EndPoint="1,1">
+    <GradientStop Color="#281E3A5F" Offset="0.0"/>
+    <GradientStop Color="#1A1E293B" Offset="0.55"/>
+    <GradientStop Color="#222A224E" Offset="1.0"/>
+   </LinearGradientBrush>
+   <SolidColorBrush x:Key="WorkspaceSpotlightBorderBrush" Color="#3860A5FA"/>
+   <SolidColorBrush x:Key="WorkspaceSpotlightFooterBrush" Color="#340B1018"/>
    <StaticResource x:Key="WorkspaceMutedBrush" ResourceKey="TextFillColorSecondaryBrush"/>
-   <StaticResource x:Key="OverviewSelectionIndicatorBrush" ResourceKey="AccentFillColorDefaultBrush"/>
    <StaticResource x:Key="WorkspaceAccentBrush" ResourceKey="AccentTextFillColorPrimaryBrush"/>
+   <!-- Curated multi-tone Fluent semantic accents (Dark) -->
    <SolidColorBrush x:Key="AccentMintBrush" Color="#34D399"/>
-   <SolidColorBrush x:Key="AccentMintSubtleBrush" Color="#2434D399"/>
-   <SolidColorBrush x:Key="AccentMintBorderBrush" Color="#5C34D399"/>
-   <StaticResource x:Key="VaultBadgeForegroundBrush" ResourceKey="TextFillColorSecondaryBrush"/>
-   <StaticResource x:Key="VaultBadgeFillBrush" ResourceKey="SubtleFillColorSecondaryBrush"/>
+   <SolidColorBrush x:Key="AccentMintSubtleBrush" Color="#2034D399"/>
+   <SolidColorBrush x:Key="AccentMintBorderBrush" Color="#5234D399"/>
+   <SolidColorBrush x:Key="BrandBadgeForegroundBrush" Color="#7DD3FC"/>
+   <SolidColorBrush x:Key="BrandBadgeFillBrush" Color="#2038BDF8"/>
+   <SolidColorBrush x:Key="BrandBadgeBorderBrush" Color="#4E38BDF8"/>
+   <SolidColorBrush x:Key="VaultBadgeForegroundBrush" Color="#A5B4FC"/>
+   <SolidColorBrush x:Key="VaultBadgeFillBrush" Color="#22818CF8"/>
+   <SolidColorBrush x:Key="VaultBadgeBorderBrush" Color="#50818CF8"/>
    <SolidColorBrush x:Key="VioletAccentBrush" Color="#C4B5FD"/>
-   <SolidColorBrush x:Key="VioletSubtleBrush" Color="#26A78BFA"/>
-   <SolidColorBrush x:Key="VioletBorderBrush" Color="#5CA78BFA"/>
+   <SolidColorBrush x:Key="VioletSubtleBrush" Color="#22A78BFA"/>
+   <SolidColorBrush x:Key="VioletBorderBrush" Color="#50A78BFA"/>
    <SolidColorBrush x:Key="SkyAccentBrush" Color="#7DD3FC"/>
-   <SolidColorBrush x:Key="SkySubtleBrush" Color="#2438BDF8"/>
-   <SolidColorBrush x:Key="SkyBorderBrush" Color="#5A38BDF8"/>
+   <SolidColorBrush x:Key="SkySubtleBrush" Color="#2038BDF8"/>
+   <SolidColorBrush x:Key="SkyBorderBrush" Color="#4E38BDF8"/>
    <SolidColorBrush x:Key="AmberAccentBrush" Color="#FCD34D"/>
-   <SolidColorBrush x:Key="AmberSubtleBrush" Color="#24F59E0B"/>
-   <SolidColorBrush x:Key="AmberBorderBrush" Color="#5CF59E0B"/>
+   <SolidColorBrush x:Key="AmberSubtleBrush" Color="#22F59E0B"/>
+   <SolidColorBrush x:Key="AmberBorderBrush" Color="#4EF59E0B"/>
    <SolidColorBrush x:Key="TerminalSurfaceBrush" Color="#11161D"/>
-   <StaticResource x:Key="StatusConnectedBrush" ResourceKey="SystemFillColorSuccessBrush"/>
-   <StaticResource x:Key="StatusConnectingBrush" ResourceKey="SystemFillColorCautionBrush"/>
-   <StaticResource x:Key="StatusErrorBrush" ResourceKey="SystemFillColorCriticalBrush"/>
-   <StaticResource x:Key="StatusIdleBrush" ResourceKey="TextFillColorSecondaryBrush"/>
-   <StaticResource x:Key="DangerForegroundBrush" ResourceKey="SystemFillColorCriticalBrush"/>
-   <StaticResource x:Key="DangerBackgroundBrush" ResourceKey="SubtleFillColorTransparentBrush"/>
-   <StaticResource x:Key="DangerBorderBrush" ResourceKey="CardStrokeColorDefaultBrush"/>
+   <SolidColorBrush x:Key="StatusConnectedBrush" Color="#34D399"/>
+   <SolidColorBrush x:Key="StatusConnectedFillBrush" Color="#2034D399"/>
+   <SolidColorBrush x:Key="StatusConnectingBrush" Color="#FBBF24"/>
+   <SolidColorBrush x:Key="StatusConnectingFillBrush" Color="#22FBBF24"/>
+   <SolidColorBrush x:Key="StatusErrorBrush" Color="#FB7185"/>
+   <SolidColorBrush x:Key="StatusErrorFillBrush" Color="#24FB7185"/>
+   <SolidColorBrush x:Key="StatusIdleBrush" Color="#94A3B8"/>
+   <SolidColorBrush x:Key="StatusIdleFillBrush" Color="#1E94A3B8"/>
+   <SolidColorBrush x:Key="DangerForegroundBrush" Color="#FDA4AF"/>
+   <SolidColorBrush x:Key="DangerBackgroundBrush" Color="#16FB7185"/>
+   <SolidColorBrush x:Key="DangerBorderBrush" Color="#3EFB7185"/>
    <!-- Refined Mica-friendly WinUI 3 ToggleButton checked state (Sky Azure default) -->
-   <SolidColorBrush x:Key="ToggleButtonBackgroundChecked" Color="#2638BDF8"/>
-   <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPointerOver" Color="#3838BDF8"/>
-   <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPressed" Color="#1D38BDF8"/>
-   <SolidColorBrush x:Key="ToggleButtonBorderBrushChecked" Color="#5E38BDF8"/>
-   <SolidColorBrush x:Key="ToggleButtonBorderBrushCheckedPointerOver" Color="#8238BDF8"/>
-   <SolidColorBrush x:Key="ToggleButtonBorderBrushCheckedPressed" Color="#4A38BDF8"/>
+   <SolidColorBrush x:Key="ToggleButtonBackgroundChecked" Color="#2438BDF8"/>
+   <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPointerOver" Color="#3638BDF8"/>
+   <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPressed" Color="#1C38BDF8"/>
+   <SolidColorBrush x:Key="ToggleButtonBorderBrushChecked" Color="#5838BDF8"/>
+   <SolidColorBrush x:Key="ToggleButtonBorderBrushCheckedPointerOver" Color="#7C38BDF8"/>
+   <SolidColorBrush x:Key="ToggleButtonBorderBrushCheckedPressed" Color="#4638BDF8"/>
    <SolidColorBrush x:Key="ToggleButtonForegroundChecked" Color="#BAE6FD"/>
    <SolidColorBrush x:Key="ToggleButtonForegroundCheckedPointerOver" Color="#E0F2FE"/>
    <SolidColorBrush x:Key="ToggleButtonForegroundCheckedPressed" Color="#7DD3FC"/>
    <!-- TabView Mica integration -->
-   <StaticResource x:Key="TabViewItemHeaderBackgroundSelected" ResourceKey="LayerFillColorDefaultBrush"/>
+   <SolidColorBrush x:Key="TabViewItemHeaderBackgroundSelected" Color="#58151B26"/>
    <StaticResource x:Key="TabViewItemHeaderForegroundSelected" ResourceKey="TextFillColorPrimaryBrush"/>
    <x:Double x:Key="TabViewItemMinWidth">148</x:Double>
    <x:Double x:Key="TabViewItemMaxWidth">240</x:Double>
    <CornerRadius x:Key="TabViewItemHeaderCornerRadius">8,8,0,0</CornerRadius>
   </ResourceDictionary>
   <ResourceDictionary x:Key="Light">
-   <StaticResource x:Key="SettingsCardBrush" ResourceKey="CardBackgroundFillColorDefaultBrush"/>
-   <StaticResource x:Key="WorkspaceSurfaceBrush" ResourceKey="LayerFillColorDefaultBrush"/>
-   <StaticResource x:Key="WorkspaceElevatedBrush" ResourceKey="CardBackgroundFillColorDefaultBrush"/>
+   <!-- Refined MicaAlt glass layering (Light): translucent cool-alabaster veil reveals real
+        desktop MicaAlt luminance behind both the workspace canvas and floating pearl-white cards. -->
+   <SolidColorBrush x:Key="WorkspaceSurfaceBrush" Color="#72F8FAFC"/>
+   <SolidColorBrush x:Key="WorkspaceCanvasBorderBrush" Color="#200F172A"/>
+   <SolidColorBrush x:Key="WorkspaceElevatedBrush" Color="#B8FFFFFF"/>
+   <SolidColorBrush x:Key="WorkspaceCardBrush" Color="#B8FFFFFF"/>
+   <SolidColorBrush x:Key="SettingsCardBrush" Color="#B8FFFFFF"/>
+   <SolidColorBrush x:Key="WorkspaceCardHoverBrush" Color="#DCFFFFFF"/>
    <StaticResource x:Key="WorkspacePanelBrush" ResourceKey="SubtleFillColorTransparentBrush"/>
    <StaticResource x:Key="WorkspaceInspectorBrush" ResourceKey="SubtleFillColorTransparentBrush"/>
-   <StaticResource x:Key="WorkspaceCardBrush" ResourceKey="CardBackgroundFillColorDefaultBrush"/>
-   <StaticResource x:Key="WorkspaceCardHoverBrush" ResourceKey="SubtleFillColorSecondaryBrush"/>
    <StaticResource x:Key="WorkspaceFooterBrush" ResourceKey="SubtleFillColorTransparentBrush"/>
-   <StaticResource x:Key="WorkspaceDividerBrush" ResourceKey="DividerStrokeColorDefaultBrush"/>
-   <StaticResource x:Key="WorkspaceSubtleStrokeBrush" ResourceKey="CardStrokeColorDefaultBrush"/>
+   <SolidColorBrush x:Key="WorkspaceDividerBrush" Color="#160F172A"/>
+   <SolidColorBrush x:Key="WorkspaceSubtleStrokeBrush" Color="#1A0F172A"/>
+   <SolidColorBrush x:Key="WorkspaceSegmentTrackBrush" Color="#120F172A"/>
+   <SolidColorBrush x:Key="WorkspaceSegmentActiveBrush" Color="#CCFFFFFF"/>
+   <SolidColorBrush x:Key="WorkspaceInputBrush" Color="#A8FFFFFF"/>
+   <SolidColorBrush x:Key="WorkspaceControlBrush" Color="#A8FFFFFF"/>
+   <LinearGradientBrush x:Key="WorkspaceSpotlightBrush" StartPoint="0,0" EndPoint="1,1">
+    <GradientStop Color="#D8FFFFFF" Offset="0.0"/>
+    <GradientStop Color="#C0F0F7FF" Offset="0.55"/>
+    <GradientStop Color="#C8F3F1FF" Offset="1.0"/>
+   </LinearGradientBrush>
+   <SolidColorBrush x:Key="WorkspaceSpotlightBorderBrush" Color="#340284C7"/>
+   <SolidColorBrush x:Key="WorkspaceSpotlightFooterBrush" Color="#56F1F5F9"/>
    <StaticResource x:Key="WorkspaceMutedBrush" ResourceKey="TextFillColorSecondaryBrush"/>
-   <StaticResource x:Key="OverviewSelectionIndicatorBrush" ResourceKey="AccentFillColorDefaultBrush"/>
    <StaticResource x:Key="WorkspaceAccentBrush" ResourceKey="AccentTextFillColorPrimaryBrush"/>
+   <!-- Curated multi-tone Fluent semantic accents (Light) -->
    <SolidColorBrush x:Key="AccentMintBrush" Color="#059669"/>
-   <SolidColorBrush x:Key="AccentMintSubtleBrush" Color="#1C059669"/>
-   <SolidColorBrush x:Key="AccentMintBorderBrush" Color="#4F059669"/>
-   <StaticResource x:Key="VaultBadgeForegroundBrush" ResourceKey="TextFillColorSecondaryBrush"/>
-   <StaticResource x:Key="VaultBadgeFillBrush" ResourceKey="SubtleFillColorSecondaryBrush"/>
+   <SolidColorBrush x:Key="AccentMintSubtleBrush" Color="#18059669"/>
+   <SolidColorBrush x:Key="AccentMintBorderBrush" Color="#44059669"/>
+   <SolidColorBrush x:Key="BrandBadgeForegroundBrush" Color="#0369A1"/>
+   <SolidColorBrush x:Key="BrandBadgeFillBrush" Color="#160284C7"/>
+   <SolidColorBrush x:Key="BrandBadgeBorderBrush" Color="#3E0284C7"/>
+   <SolidColorBrush x:Key="VaultBadgeForegroundBrush" Color="#4338CA"/>
+   <SolidColorBrush x:Key="VaultBadgeFillBrush" Color="#164F46E5"/>
+   <SolidColorBrush x:Key="VaultBadgeBorderBrush" Color="#3E4F46E5"/>
    <SolidColorBrush x:Key="VioletAccentBrush" Color="#6D28D9"/>
-   <SolidColorBrush x:Key="VioletSubtleBrush" Color="#1A7C3AED"/>
-   <SolidColorBrush x:Key="VioletBorderBrush" Color="#4A7C3AED"/>
+   <SolidColorBrush x:Key="VioletSubtleBrush" Color="#167C3AED"/>
+   <SolidColorBrush x:Key="VioletBorderBrush" Color="#3E7C3AED"/>
    <SolidColorBrush x:Key="SkyAccentBrush" Color="#0369A1"/>
-   <SolidColorBrush x:Key="SkySubtleBrush" Color="#1A0284C7"/>
-   <SolidColorBrush x:Key="SkyBorderBrush" Color="#4A0284C7"/>
+   <SolidColorBrush x:Key="SkySubtleBrush" Color="#160284C7"/>
+   <SolidColorBrush x:Key="SkyBorderBrush" Color="#3E0284C7"/>
    <SolidColorBrush x:Key="AmberAccentBrush" Color="#B45309"/>
-   <SolidColorBrush x:Key="AmberSubtleBrush" Color="#1CD97706"/>
-   <SolidColorBrush x:Key="AmberBorderBrush" Color="#4AD97706"/>
+   <SolidColorBrush x:Key="AmberSubtleBrush" Color="#18D97706"/>
+   <SolidColorBrush x:Key="AmberBorderBrush" Color="#40D97706"/>
    <!-- A neutral translucent layer continues the window's Mica through WebView2. -->
    <SolidColorBrush x:Key="TerminalSurfaceBrush" Color="#80FFFFFF"/>
-   <StaticResource x:Key="StatusConnectedBrush" ResourceKey="SystemFillColorSuccessBrush"/>
-   <StaticResource x:Key="StatusConnectingBrush" ResourceKey="SystemFillColorCautionBrush"/>
-   <StaticResource x:Key="StatusErrorBrush" ResourceKey="SystemFillColorCriticalBrush"/>
-   <StaticResource x:Key="StatusIdleBrush" ResourceKey="TextFillColorSecondaryBrush"/>
-   <StaticResource x:Key="DangerForegroundBrush" ResourceKey="SystemFillColorCriticalBrush"/>
-   <StaticResource x:Key="DangerBackgroundBrush" ResourceKey="SubtleFillColorTransparentBrush"/>
-   <StaticResource x:Key="DangerBorderBrush" ResourceKey="CardStrokeColorDefaultBrush"/>
-   <SolidColorBrush x:Key="ToggleButtonBackgroundChecked" Color="#1E0284C7"/>
-   <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPointerOver" Color="#2C0284C7"/>
-   <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPressed" Color="#160284C7"/>
-   <SolidColorBrush x:Key="ToggleButtonBorderBrushChecked" Color="#520284C7"/>
-   <SolidColorBrush x:Key="ToggleButtonBorderBrushCheckedPointerOver" Color="#750284C7"/>
-   <SolidColorBrush x:Key="ToggleButtonBorderBrushCheckedPressed" Color="#400284C7"/>
+   <SolidColorBrush x:Key="StatusConnectedBrush" Color="#059669"/>
+   <SolidColorBrush x:Key="StatusConnectedFillBrush" Color="#18059669"/>
+   <SolidColorBrush x:Key="StatusConnectingBrush" Color="#B45309"/>
+   <SolidColorBrush x:Key="StatusConnectingFillBrush" Color="#1AD97706"/>
+   <SolidColorBrush x:Key="StatusErrorBrush" Color="#BE123C"/>
+   <SolidColorBrush x:Key="StatusErrorFillBrush" Color="#1AE11D48"/>
+   <SolidColorBrush x:Key="StatusIdleBrush" Color="#475569"/>
+   <SolidColorBrush x:Key="StatusIdleFillBrush" Color="#1464748B"/>
+   <SolidColorBrush x:Key="DangerForegroundBrush" Color="#BE123C"/>
+   <SolidColorBrush x:Key="DangerBackgroundBrush" Color="#12E11D48"/>
+   <SolidColorBrush x:Key="DangerBorderBrush" Color="#34E11D48"/>
+   <SolidColorBrush x:Key="ToggleButtonBackgroundChecked" Color="#1C0284C7"/>
+   <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPointerOver" Color="#2A0284C7"/>
+   <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPressed" Color="#140284C7"/>
+   <SolidColorBrush x:Key="ToggleButtonBorderBrushChecked" Color="#4E0284C7"/>
+   <SolidColorBrush x:Key="ToggleButtonBorderBrushCheckedPointerOver" Color="#700284C7"/>
+   <SolidColorBrush x:Key="ToggleButtonBorderBrushCheckedPressed" Color="#3C0284C7"/>
    <SolidColorBrush x:Key="ToggleButtonForegroundChecked" Color="#0369A1"/>
    <SolidColorBrush x:Key="ToggleButtonForegroundCheckedPointerOver" Color="#075985"/>
    <SolidColorBrush x:Key="ToggleButtonForegroundCheckedPressed" Color="#0369A1"/>
-   <StaticResource x:Key="TabViewItemHeaderBackgroundSelected" ResourceKey="LayerFillColorDefaultBrush"/>
+   <SolidColorBrush x:Key="TabViewItemHeaderBackgroundSelected" Color="#72F8FAFC"/>
    <StaticResource x:Key="TabViewItemHeaderForegroundSelected" ResourceKey="TextFillColorPrimaryBrush"/>
    <x:Double x:Key="TabViewItemMinWidth">148</x:Double>
    <x:Double x:Key="TabViewItemMaxWidth">240</x:Double>
@@ -110,6 +154,7 @@
   <ResourceDictionary x:Key="HighContrast">
    <SolidColorBrush x:Key="SettingsCardBrush" Color="{ThemeResource SystemColorWindowColor}"/>
    <SolidColorBrush x:Key="WorkspaceSurfaceBrush" Color="{ThemeResource SystemColorWindowColor}"/>
+   <SolidColorBrush x:Key="WorkspaceCanvasBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
    <SolidColorBrush x:Key="WorkspaceElevatedBrush" Color="{ThemeResource SystemColorWindowColor}"/>
    <SolidColorBrush x:Key="WorkspacePanelBrush" Color="{ThemeResource SystemColorWindowColor}"/>
    <SolidColorBrush x:Key="WorkspaceInspectorBrush" Color="{ThemeResource SystemColorWindowColor}"/>
@@ -118,14 +163,24 @@
    <SolidColorBrush x:Key="WorkspaceFooterBrush" Color="{ThemeResource SystemColorWindowColor}"/>
    <SolidColorBrush x:Key="WorkspaceDividerBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
    <SolidColorBrush x:Key="WorkspaceSubtleStrokeBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
+   <SolidColorBrush x:Key="WorkspaceSegmentTrackBrush" Color="{ThemeResource SystemColorWindowColor}"/>
+   <SolidColorBrush x:Key="WorkspaceSegmentActiveBrush" Color="{ThemeResource SystemColorWindowColor}"/>
+   <SolidColorBrush x:Key="WorkspaceInputBrush" Color="{ThemeResource SystemColorWindowColor}"/>
+   <SolidColorBrush x:Key="WorkspaceControlBrush" Color="{ThemeResource SystemColorWindowColor}"/>
+   <SolidColorBrush x:Key="WorkspaceSpotlightBrush" Color="{ThemeResource SystemColorWindowColor}"/>
+   <SolidColorBrush x:Key="WorkspaceSpotlightBorderBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
+   <SolidColorBrush x:Key="WorkspaceSpotlightFooterBrush" Color="{ThemeResource SystemColorWindowColor}"/>
    <SolidColorBrush x:Key="WorkspaceMutedBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
-   <SolidColorBrush x:Key="OverviewSelectionIndicatorBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
    <SolidColorBrush x:Key="WorkspaceAccentBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
    <SolidColorBrush x:Key="AccentMintBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
    <SolidColorBrush x:Key="AccentMintSubtleBrush" Color="{ThemeResource SystemColorWindowColor}"/>
    <SolidColorBrush x:Key="AccentMintBorderBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
+   <SolidColorBrush x:Key="BrandBadgeForegroundBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
+   <SolidColorBrush x:Key="BrandBadgeFillBrush" Color="{ThemeResource SystemColorWindowColor}"/>
+   <SolidColorBrush x:Key="BrandBadgeBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
    <SolidColorBrush x:Key="VaultBadgeForegroundBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
    <SolidColorBrush x:Key="VaultBadgeFillBrush" Color="{ThemeResource SystemColorWindowColor}"/>
+   <SolidColorBrush x:Key="VaultBadgeBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
    <SolidColorBrush x:Key="VioletAccentBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
    <SolidColorBrush x:Key="VioletSubtleBrush" Color="{ThemeResource SystemColorWindowColor}"/>
    <SolidColorBrush x:Key="VioletBorderBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
@@ -137,9 +192,13 @@
    <SolidColorBrush x:Key="AmberBorderBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
    <SolidColorBrush x:Key="TerminalSurfaceBrush" Color="{ThemeResource SystemColorWindowColor}"/>
    <SolidColorBrush x:Key="StatusConnectedBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
+   <SolidColorBrush x:Key="StatusConnectedFillBrush" Color="{ThemeResource SystemColorWindowColor}"/>
    <SolidColorBrush x:Key="StatusConnectingBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
+   <SolidColorBrush x:Key="StatusConnectingFillBrush" Color="{ThemeResource SystemColorWindowColor}"/>
    <SolidColorBrush x:Key="StatusErrorBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
+   <SolidColorBrush x:Key="StatusErrorFillBrush" Color="{ThemeResource SystemColorWindowColor}"/>
    <SolidColorBrush x:Key="StatusIdleBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
+   <SolidColorBrush x:Key="StatusIdleFillBrush" Color="{ThemeResource SystemColorWindowColor}"/>
    <SolidColorBrush x:Key="DangerForegroundBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
    <SolidColorBrush x:Key="DangerBackgroundBrush" Color="{ThemeResource SystemColorWindowColor}"/>
    <SolidColorBrush x:Key="DangerBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
@@ -160,6 +219,7 @@
    <SolidColorBrush x:Key="TabViewItemHeaderForeground" Color="{ThemeResource SystemColorWindowTextColor}"/>
    <SolidColorBrush x:Key="TabViewItemHeaderForegroundSelected" Color="{ThemeResource SystemColorHighlightTextColor}"/>
    <SolidColorBrush x:Key="TabViewItemHeaderForegroundPointerOver" Color="{ThemeResource SystemColorWindowTextColor}"/>
+   <SolidColorBrush x:Key="TabViewItemHeaderForegroundPressed" Color="{ThemeResource SystemColorWindowTextColor}"/>
    <SolidColorBrush x:Key="TabViewItemSeparator" Color="{ThemeResource SystemColorWindowTextColor}"/>
    <SolidColorBrush x:Key="TabViewBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
    <x:Double x:Key="TabViewItemMinWidth">148</x:Double>
@@ -168,30 +228,43 @@
   </ResourceDictionary>
  </ResourceDictionary.ThemeDictionaries>
  <Style x:Key="OverviewStatisticButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
-  <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}"/>
-  <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}"/>
+  <Setter Property="Background" Value="{ThemeResource WorkspaceCardBrush}"/>
+  <Setter Property="BorderBrush" Value="{ThemeResource WorkspaceSubtleStrokeBrush}"/>
+  <Setter Property="BorderThickness" Value="1"/>
   <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}"/>
+  <Setter Property="CornerRadius" Value="10"/>
  </Style>
  <Style x:Key="OverviewActionButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
-  <Setter Property="Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}"/>
-  <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}"/>
+  <Setter Property="Background" Value="{ThemeResource WorkspaceControlBrush}"/>
+  <Setter Property="BorderBrush" Value="{ThemeResource WorkspaceSubtleStrokeBrush}"/>
   <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}"/>
-  <Setter Property="MinHeight" Value="30"/>
+  <Setter Property="MinHeight" Value="32"/>
   <Setter Property="CornerRadius" Value="6"/>
-  <Setter Property="FontSize" Value="12"/>
+  <Setter Property="FontSize" Value="12.5"/>
+ </Style>
+ <Style x:Key="OverviewBrandButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+  <Setter Property="Background" Value="{ThemeResource BrandBadgeFillBrush}"/>
+  <Setter Property="BorderBrush" Value="{ThemeResource BrandBadgeBorderBrush}"/>
+  <Setter Property="Foreground" Value="{ThemeResource BrandBadgeForegroundBrush}"/>
+  <Setter Property="BorderThickness" Value="1"/>
+  <Setter Property="MinHeight" Value="34"/>
+  <Setter Property="CornerRadius" Value="6"/>
+  <Setter Property="FontSize" Value="13"/>
  </Style>
  <Style x:Key="WorkspaceNavigationStyle" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
-  <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}"/>
-  <Setter Property="BorderThickness" Value="3,0,0,0"/>
+  <Setter Property="Background" Value="Transparent"/>
   <Setter Property="BorderBrush" Value="Transparent"/>
-  <Setter Property="Padding" Value="10,6"/>
-  <Setter Property="MinHeight" Value="36"/>
+  <Setter Property="BorderThickness" Value="1"/>
+  <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}"/>
+  <Setter Property="Padding" Value="6,6"/>
+  <Setter Property="MinHeight" Value="34"/>
   <Setter Property="CornerRadius" Value="6"/>
-  <Setter Property="FontSize" Value="14"/>
+  <Setter Property="FontSize" Value="12.5"/>
  </Style>
  <Style x:Key="OverviewSelectedNavigationStyle" TargetType="Button" BasedOn="{StaticResource WorkspaceNavigationStyle}">
-  <Setter Property="Background" Value="{ThemeResource NavigationViewItemBackgroundSelected}"/>
-  <Setter Property="Foreground" Value="{ThemeResource NavigationViewItemForegroundSelected}"/>
-  <Setter Property="BorderBrush" Value="{ThemeResource NavigationViewSelectionIndicatorForeground}"/>
+  <Setter Property="FontWeight" Value="SemiBold"/>
+  <Setter Property="Background" Value="{ThemeResource WorkspaceSegmentActiveBrush}"/>
+  <Setter Property="BorderBrush" Value="{ThemeResource WorkspaceSubtleStrokeBrush}"/>
+  <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}"/>
  </Style>
 </ResourceDictionary>

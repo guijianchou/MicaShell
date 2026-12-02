@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/guijianchou/MicaShell/actions/workflows/ci.yml/badge.svg)](https://github.com/guijianchou/MicaShell/actions/workflows/ci.yml)
 
-**MicaShell 0.7.0** 是基于 WinUI 3 和 Mica 的 Windows 11 SSH 工作空间，可在同一窗口管理加密主机配置、终端标签、SFTP 文件和服务器监控。
+**MicaShell 0.8.0** 是基于 WinUI 3 和 MicaAlt 的 Windows 11 SSH 工作空间，可在同一窗口管理加密主机配置、终端标签、SFTP 文件和服务器监控。
 
 项目仓库：[guijianchou/MicaShell](https://github.com/guijianchou/MicaShell)。
 
@@ -33,7 +33,7 @@
 
 - **选择主机与连接。** 可按名称、地址、用户名或分组搜索已保存的主机。选择已有终端标签的主机会回到该终端。选择其他主机即可在概览中查看详情、复制 `用户名@主机:端口` 地址或点击**连接**。已保存主机列表下方显示会话数、保险库保护方式和当前工作区。标签栏的 **+** 菜单可打开另一条会话。
 - **加密配置与凭据保险库（`AES-256-GCM`）**：`config\` 中所有敏感文件均使用带身份验证的 AES-256-GCM 加密落盘，包括记录主机、用户名和 SSH 密钥路径的 `connections.json`、`known-hosts.json`，以及按需保存密码、私钥口令或导入的 SSH 私钥内容的 `credentials.vault`。默认使用 Windows DPAPI（`CurrentUser`）保护 256 位保险库密钥；可在**设置 → 存储与数据**中启用**主密码**，使用 PBKDF2-HMAC-SHA256（600,000 次迭代）及 DEK 轮换，防止同一 Windows 账户下的其他本地应用解密配置。
-- **原生 WinUI 3 工作空间。** 标题栏和可折叠侧栏直接呈现 Windows 11 标准 Mica。总览卡片和设置控件使用随深浅主题切换的系统中性色，选中项和主要操作使用系统强调色。会话指示点和监控图表用颜色标识状态。
+- **原生 WinUI 3 与 MicaAlt 工作空间。** 标题栏和可折叠侧栏直接呈现 Windows 11 `MicaAlt`，搭配悬浮半透明毛玻璃主画布、聚焦主机卡片、响应式 Fluent 主机卡片网格、协调的多色主机主题标识与可交互状态卡片，完整支持深浅双主题与高对比度模式。会话指示点和监控图表用语义色标识状态。
 - **多标签 xterm.js 终端**：支持 UTF-8、ANSI、备用屏幕、鼠标报告、避免底部裁切的准确 `FitAddon` 视口适配、跨标签自动恢复键盘焦点、原生 WinUI 3 右键菜单（**复制**、**粘贴**、**全选**、**清空终端**），以及终端剪贴板按键：`Ctrl+C` 复制选区或发送中断，`Ctrl+V` 粘贴，`Ctrl+Shift+C/V` 和 `Ctrl+Insert`/`Shift+Insert` 执行复制/粘贴。SSH 内容保留固定的 **Consolas** 等宽字体栈，终端字号可单独配置。**设置 → 外观 → 界面字体**可为原生 GUI 文字选择**系统默认**或 **Noto Sans SC**，即时应用并提供本地回退。浅色终端通过透明 WebView/xterm 与 WinUI 合成桥显示窗口 Mica 材质，工具栏、SFTP 和服务器面板采用轻微的中性半透明叠层。前端资源来源地址随内容变化，避免复用过时的缓存样式。应用级快捷键不会截获 Shell 按键。
 - **会话操作。** 每个终端工具栏和标签菜单均提供**重连**、**断开**和**关闭**。认证出错后，点击**重连**可在同一标签内修正用户名、认证方式、密钥来源或口令。勾选保存后，应用会在连接成功时写入修正后的凭据。
 - **可恢复的主机更新。** 主机配置与凭据一起提交，连接时从同一份快照读取两者。若连接前主机地址已更改，请重新选择主机。若连接期间已更新或清除保存的凭据，较早发起的连接会保留这次修改。保存中断后，工作区会先完成待恢复的更新，再接受编辑。
@@ -100,11 +100,11 @@ SFTP fixture 在 Windows 上通过协议层模拟符号链接，不要求创建�
 [Release 工作流](https://github.com/guijianchou/MicaShell/actions/workflows/release.yml) 会先针对版本标签执行相同检查，再创建并发布 GitHub Release。标签必须为 `v` 加 `TerminalSsh.App.csproj` 中的版本号，且 `CHANGELOG.md` 中有对应章节。以当前版本为例：
 
 ```powershell
-git tag v0.7.0
-git push origin v0.7.0
+git tag v0.8.0
+git push origin v0.8.0
 ```
 
-发布时，工作流会附上 `MicaShell-0.7.0-win-x64.zip` 和 `SHA256SUMS.txt`，发布说明取自变更记录。ZIP 包含两种语言的 README、运行时依赖、XAML 和终端资源；打包时拒绝用户数据、配置、缓存、日志和测试输入，并排除调试符号。WebView2 Runtime 仍是前置依赖。针对已有标签手动运行时，默认保留为草稿；取消勾选 **Keep the release as a draft** 即可发布。重复运行可更新现有草稿，不会覆盖已正式发布的 Release。
+发布时，工作流会附上 `MicaShell-0.8.0-win-x64.zip` 和 `SHA256SUMS.txt`，发布说明取自变更记录。ZIP 包含两种语言的 README、运行时依赖、XAML 和终端资源；打包时拒绝用户数据、配置、缓存、日志和测试输入，并排除调试符号。WebView2 Runtime 仍是前置依赖。针对已有标签手动运行时，默认保留为草稿；取消勾选 **Keep the release as a draft** 即可发布。重复运行可更新现有草稿，不会覆盖已正式发布的 Release。
 
 ## 项目结构
 

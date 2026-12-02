@@ -2,6 +2,14 @@
 
 All notable changes to **MicaShell** (formerly *Terminal SSH*) are documented in this file.
 
+## 0.8.0 — 2026-12-02
+
+- **Redesigned MicaAlt + WinUI 3 main workspace & refined glass palette**:
+  - Upgraded the window backdrop to `MicaKind.BaseAlt` paired with a floating rounded frosted workspace canvas (`#72F8FAFC` translucent alabaster in Light, `#58151B26` smoked obsidian-slate in Dark) so desktop MicaAlt luminance shines through both the workspace canvas and elevated frosted cards while maintaining crisp separation and full `HighContrast` system resource support.
+  - Restored title-bar `SSH` and live AES-256-GCM `Encrypted / Master key` status badges, added a compact Fluent segmented `Overview / Terminals` switcher with a live session count badge, and refined sidebar host rows with per-host color-coded Fluent avatars, live session indicators, and direct 1-click actions.
+  - Replaced the flat Overview banner and monochrome table with a luminous **Selected Host Spotlight** card (frosted glass gradient sheen, inset Fluent accent pill, copyable monospace address, responsive Connect/Edit/Delete actions, and a recessed semantic metadata footer strip), a responsive **Saved Hosts** Fluent card grid (`UniformGridLayout`) with active-selection border sync and click-to-select, and an interactive 3-card **Sessions / Credential vault / Workspace profile** bento strip.
+  - Curated a cohesive Mica gem host-accent palette (Sky, Indigo, Jade, Violet, Teal, Amber), styled header **New connection** as a translucent brand-tinted button so Spotlight **Connect** stays the single clear primary CTA, and fixed dark-mode idle status pill text contrast.
+
 ## 0.7.0 — 2026-12-02
 
 - Overview puts the selected host's connection actions and copyable `user@host:port` address above the saved-host list. Connection settings appear together in the host details. A compact summary below the list shows sessions, vault protection and the workspace profile. Selecting a sidebar host with an open terminal takes you back to its tab.
