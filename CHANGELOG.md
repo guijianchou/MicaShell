@@ -2,6 +2,16 @@
 
 All notable changes to **MicaShell** (formerly *Terminal SSH*) are documented in this file.
 
+## 0.7.0 — 2026-12-02
+
+- Overview puts the selected host's connection actions and copyable `user@host:port` address above the saved-host list. Connection settings appear together in the host details. A compact summary below the list shows sessions, vault protection and the workspace profile. Selecting a sidebar host with an open terminal takes you back to its tab.
+- Connection actions move below the host details in narrow windows. Clearing a search with no matches restores the previously selected host.
+- The sidebar, Overview and Settings share the standard Windows 11 Mica backdrop. Neutral surfaces follow the system theme. Primary actions and selection indicators use the Windows accent color. Settings fields have subtle translucent fills and native keyboard focus indicators.
+- Starting a connection now reads the host and its credentials together. An out-of-date host selection is rejected, and clearing or changing saved credentials during a handshake prevents an older connection from writing them back. Importing an encrypted OpenSSH key without saving its passphrase now prompts for that passphrase on the first connection.
+- Shell connections to hosts with a trusted fingerprint skip the extra key-discovery handshake. Changes to the host key still block the connection. Recoverable WebView2 helper failures leave the SSH session running.
+- SFTP restores the displayed directory after unsuccessful navigation. Uploads check the destination directly and keep track of staging files left by interrupted transfers for cleanup on reconnection to the same verified host and account.
+- The workspace upgrades validated legacy plaintext host and credential files on load. Migration reports a missing vault key before activating the destination, and offers a retry once the matching key is restored.
+
 ## 0.6.0 — 2026-12-01
 
 - Committed host profiles and saved credentials through one recoverable encrypted transaction for create/edit, delete and successful authentication correction. Rejected stale profile edits, reloaded authoritative state after failures, and disabled mutations with Retry when recovery remains blocked. Published transactions recover forward before further operations.

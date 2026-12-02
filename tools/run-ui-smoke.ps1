@@ -1,4 +1,9 @@
-param([ValidateSet('en-US','zh-CN')][string]$Language = 'en-US', [switch]$DiagnosticLogging, [ValidateSet('system','noto-sans-sc')][string]$GuiFontFamily = 'system')
+param(
+    [ValidateSet('en-US','zh-CN')][string]$Language = 'en-US',
+    [switch]$DiagnosticLogging,
+    [ValidateSet('system','noto-sans-sc')][string]$GuiFontFamily = 'system',
+    [ValidateSet('full','settings-materials','workspace-mica','private-key-source')][string]$Case = 'full'
+)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $run = Join-Path $root ('artifacts\ui-smoke-' + $Language + '-' + [guid]::NewGuid().ToString('N'))
@@ -8,18 +13,20 @@ $app = $null
 try {
     New-Item -ItemType Directory -Path (Join-Path $run 'config') -Force | Out-Null
     @{ Language = $Language; GuiFontFamily = $GuiFontFamily; EnableDiagnosticLogging = [bool]$DiagnosticLogging } | ConvertTo-Json | Set-Content (Join-Path $run 'config\preferences.json') -Encoding utf8
-    $serverInfo = [Diagnostics.ProcessStartInfo]::new()
-    $serverInfo.FileName = Join-Path $root 'tools\ssh-smoke\.venv\Scripts\python.exe'
-    $serverInfo.UseShellExecute = $false
-    $serverInfo.CreateNoWindow = $true
-    $serverInfo.ArgumentList.Add((Join-Path $root 'tools\ssh-smoke\fixture.py'))
-    $serverInfo.ArgumentList.Add('--state')
-    $serverInfo.ArgumentList.Add((Join-Path $run 'server.json'))
-    $server = [Diagnostics.Process]::Start($serverInfo)
-    $deadline = [DateTime]::UtcNow.AddSeconds(10)
-    while (!(Test-Path (Join-Path $run 'server.json'))) {
-        if ($server.HasExited -or [DateTime]::UtcNow -gt $deadline) { throw 'Fixture did not start' }
-        Start-Sleep -Milliseconds 100
+    if ($Case -notin 'settings-materials','workspace-mica') {
+        $serverInfo = [Diagnostics.ProcessStartInfo]::new()
+        $serverInfo.FileName = Join-Path $root 'tools\ssh-smoke\.venv\Scripts\python.exe'
+        $serverInfo.UseShellExecute = $false
+        $serverInfo.CreateNoWindow = $true
+        $serverInfo.ArgumentList.Add((Join-Path $root 'tools\ssh-smoke\fixture.py'))
+        $serverInfo.ArgumentList.Add('--state')
+        $serverInfo.ArgumentList.Add((Join-Path $run 'server.json'))
+        $server = [Diagnostics.Process]::Start($serverInfo)
+        $deadline = [DateTime]::UtcNow.AddSeconds(10)
+        while (!(Test-Path (Join-Path $run 'server.json'))) {
+            if ($server.HasExited -or [DateTime]::UtcNow -gt $deadline) { throw 'Fixture did not start' }
+            Start-Sleep -Milliseconds 100
+        }
     }
     $appInfo = [Diagnostics.ProcessStartInfo]::new()
     $appInfo.FileName = Join-Path $root 'x64\Debug\MicaShell.exe'
@@ -27,6 +34,7 @@ try {
     $appInfo.ArgumentList.Add('--ui-smoke')
     $appInfo.Environment['TERMINAL_SSH_SMOKE_DIR'] = $run
     $appInfo.Environment['TERMINAL_SSH_SMOKE_LANGUAGE'] = $Language
+    if ($PSBoundParameters.ContainsKey('Case')) { $appInfo.Environment['TERMINAL_SSH_SMOKE_CASE'] = $Case }
     $appInfo.Environment['DOTNET_DbgEnableMiniDump'] = '0'
     $appInfo.Environment['COMPlus_DbgEnableMiniDump'] = '0'
     $app = [Diagnostics.Process]::Start($appInfo)

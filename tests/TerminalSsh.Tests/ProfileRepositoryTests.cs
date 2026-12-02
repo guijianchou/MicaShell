@@ -192,6 +192,63 @@ public sealed class ProfileRepositoryTests : IDisposable
         Assert.Equal(bytesBefore, await File.ReadAllBytesAsync(Path.Combine(_directory, "connections.json")));
     }
 
+    [Fact]
+    public async Task StaleConnectionSelectionCannotReceiveCredentialsForARepointedOrDeletedHost()
+    {
+        using var vault = new ConfigVault(_directory);
+        var repository = new ProfileRepository(_directory, vault);
+        var original = Profile();
+        await repository.UpsertAsync(original, new("first-password", ""), null);
+        var updated = original.Clone();
+        updated.Host = "new.fixture.invalid";
+        var saved = Assert.Single(await repository.UpsertAsync(updated, new("second-password", ""), original));
+        await Assert.ThrowsAsync<ProfileConflictException>(() => repository.ReadConnectionAsync(original));
+        var current = await repository.ReadConnectionAsync(saved);
+        Assert.Equal("new.fixture.invalid", current.Profile.Host);
+        Assert.Equal("second-password", current.Credential?.Password);
+        await repository.DeleteAsync(saved.Id, saved);
+        await Assert.ThrowsAsync<ProfileConflictException>(() => repository.ReadConnectionAsync(saved));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ClearingCredentialsInvalidatesPendingSavesEvenAcrossRepositoryInstances(bool initiallySaved)
+    {
+        using var vault = new ConfigVault(_directory);
+        var repository = new ProfileRepository(_directory, vault);
+        var original = Profile();
+        original.HasSavedCredential = initiallySaved;
+        await repository.UpsertAsync(original, initiallySaved ? new("first-password", "") : null, null);
+        var pending = await repository.ReadConnectionAsync(original);
+        using var otherVault = new ConfigVault(_directory);
+        var reopened = new ProfileRepository(_directory, otherVault);
+        var cleared = Assert.Single(await reopened.ClearSavedCredentialsAsync());
+        await Assert.ThrowsAsync<ProfileConflictException>(() =>
+            repository.SaveAuthenticationAsync(pending, original, new Credentials("late-password", "")));
+        Assert.Null((await reopened.ReadConnectionAsync(cleared)).Credential);
+    }
+
+    [Fact]
+    public async Task DelayedAuthenticationPreservesUnrelatedEditsAndRefusesAConcurrentPasswordChange()
+    {
+        using var vault = new ConfigVault(_directory);
+        var repository = new ProfileRepository(_directory, vault);
+        var original = Profile();
+        var old = new SavedCredential("old-password", "");
+        await repository.UpsertAsync(original, old, null);
+        var pending = await repository.ReadConnectionAsync(original);
+        var renamed = original.Clone(); renamed.Name = "Updated label";
+        await repository.UpsertAsync(renamed, old, original);
+        var merged = Assert.Single(await repository.SaveAuthenticationAsync(pending, original, new Credentials("new-password", "")));
+        Assert.Equal("Updated label", merged.Name);
+        var stale = await repository.ReadConnectionAsync(merged);
+        var newest = Assert.Single(await repository.UpsertAsync(merged, new("latest-password", ""), merged));
+        await Assert.ThrowsAsync<ProfileConflictException>(() =>
+            repository.SaveAuthenticationAsync(stale, merged, new Credentials("late-password", "")));
+        Assert.Equal("latest-password", (await repository.ReadConnectionAsync(newest)).Credential?.Password);
+    }
+
     public void Dispose()
     {
         ConfigVault.ReleaseSharedForTest(_directory);

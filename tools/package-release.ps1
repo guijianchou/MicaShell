@@ -70,7 +70,7 @@ $notes = '# MicaShell ' + $version + "`n`n" + $section.Trim() + "`n"
 
 $required = @(
     'MicaShell.exe', 'MicaShell.dll', 'TerminalSsh.Core.dll', 'MicaShell.deps.json', 'MicaShell.runtimeconfig.json',
-    'MicaShell.pri', 'App.xbf', 'MainWindow.xbf', 'Themes/WorkspaceResources.xbf',
+    'MicaShell.pri', 'App.xbf', 'MainWindow.xbf', 'Themes/WorkspaceResources.xbf', 'Themes/SettingsControlResources.xbf',
     'coreclr.dll', 'hostfxr.dll', 'hostpolicy.dll', 'System.Private.CoreLib.dll',
     'Microsoft.UI.Xaml.dll', 'Microsoft.WindowsAppRuntime.dll', 'Microsoft.Web.WebView2.Core.dll', 'WebView2Loader.dll',
     'Renci.SshNet.dll', 'Assets/icon.ico', 'Assets/logo.png',

@@ -4,6 +4,7 @@ using System.Diagnostics;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using TerminalSsh.Core;
 
 namespace TerminalSsh.App;
@@ -18,6 +19,30 @@ public sealed partial class MainWindow
         void Pass(string text) { checks.Add(text); Step(text); }
         try
         {
+            if (Environment.GetEnvironmentVariable("TERMINAL_SSH_SMOKE_CASE") == "workspace-mica")
+            {
+                if (IsHighContrast || App.Storage.Mode != "test") throw new InvalidOperationException("Workspace material checks require isolated storage and a standard Windows contrast theme.");
+                var language = Environment.GetEnvironmentVariable("TERMINAL_SSH_SMOKE_LANGUAGE");
+                if (Localization.CurrentLanguage != language || NewConnectionLabel.Text != Localization.Text("New connection", "新建连接"))
+                    throw new InvalidOperationException("Unexpected language for the workspace fixture");
+                await VerifyWorkspaceMicaAsync();
+                Pass("Light and dark Overview show saved hosts before statistics, keep connection actions accessible at compact widths, and restore the selected host after an empty search");
+                await File.WriteAllTextAsync(Path.Combine(App.DataDirectory, "ui-result.json"),
+                    JsonSerializer.Serialize(new { passed = true, checks, focusedCase = "workspace-mica", language, systemHighContrast = IsHighContrast }, new JsonSerializerOptions { WriteIndented = true }));
+                return;
+            }
+            if (Environment.GetEnvironmentVariable("TERMINAL_SSH_SMOKE_CASE") == "settings-materials")
+            {
+                if (IsHighContrast)
+                    throw new InvalidOperationException("System High Contrast is active. The light/dark material test requires a standard Windows contrast theme.");
+                OpenSettings("appearance");
+                await _settingsPane!.VerifyInputMaterialsForSmokeAsync(name =>
+                    DebugWindowCapture.CaptureAsync(this, Path.Combine(App.DataDirectory, name)));
+                Pass("Light and dark settings show translucent choices, numbers, ordinary buttons and master-password fields, including native input focus");
+                await File.WriteAllTextAsync(Path.Combine(App.DataDirectory, "ui-result.json"),
+                    JsonSerializer.Serialize(new { passed = true, checks, focusedCase = "settings-materials", systemHighContrast = IsHighContrast }, new JsonSerializerOptions { WriteIndented = true }));
+                return;
+            }
             if (Environment.GetEnvironmentVariable("TERMINAL_SSH_SMOKE_CASE") == "private-key-source")
             {
                 using var focusedFixture = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(App.DataDirectory, "server.json")));
@@ -39,7 +64,7 @@ public sealed partial class MainWindow
             await VerifyStartupRecoveryFailureAsync();
             Pass("Invalid pending vault recovery disables profile mutations, preserves files, and supports retry");
             VerifyContrastPalettes();
-            Pass("Programmatic state, host and authentication palettes resolve HighContrast system resources without changing Windows settings");
+            Pass("Session indicators and secondary text resolve the HighContrast system resources");
             await VerifyCanceledConnectionOpeningAsync();
             Pass("Canceling the window lifetime during delayed credential loading cannot create a terminal or show a credential prompt");
             await VerifyVaultUnlockRetryAsync();
@@ -122,7 +147,7 @@ public sealed partial class MainWindow
             var pickerProfiles = addFlyout.Items.OfType<MenuFlyoutItem>().Select(item => item.Tag as ConnectionProfile).Where(p => p is not null).ToArray();
             if (!pickerProfiles.Any(p => p!.Id == profile.Id) || !pickerProfiles.Any(p => p!.Id == secondProfile.Id))
                 throw new Exception("The '+' tab picker did not list all saved hosts");
-            Pass("Sidebar host selection syncs Overview and active Terminals; Overview uses translucent semantic colors and '+' lists all hosts");
+            Pass("Sidebar host selection syncs Overview and active terminals, all three statistic tiles use native card colors, and '+' lists all hosts");
             VerifyHostSearch(pane, profile, secondProfile);
             Pass("Host search matches name/address/user/group, handles no results, and clears without replacing the active terminal");
             // Verify native right-click terminal context menu items (Copy, Paste, Select all, Clear terminal — no duplicate Disconnect).
@@ -183,7 +208,7 @@ public sealed partial class MainWindow
                     throw new Exception("The live light terminal did not expose its Mica surface: " + appearance);
                 await File.WriteAllTextAsync(Path.Combine(App.DataDirectory, "terminal-light-appearance.json"), appearance.GetRawText());
             }
-            await VerifyLightWorkspaceMaterialsAsync();
+            await VerifyWorkspaceMaterialsAsync();
             Pass("Light workspace panels share low-opacity neutral Mica layers around the transparent terminal");
             await DebugWindowCapture.CaptureAsync(this, Path.Combine(App.DataDirectory, "workspace-light.png"));
             Root.RequestedTheme = ElementTheme.Dark;
@@ -215,8 +240,18 @@ public sealed partial class MainWindow
             await pane.VerifyKeyboardFocusAsync("switch back to first tab");
             SessionTabs.SelectedItem = secondTab;
             await secondPane.VerifyKeyboardFocusAsync("switch again to second tab");
+            foreach (var kind in new[] { Microsoft.Web.WebView2.Core.CoreWebView2ProcessFailedKind.GpuProcessExited,
+                Microsoft.Web.WebView2.Core.CoreWebView2ProcessFailedKind.UtilityProcessExited,
+                Microsoft.Web.WebView2.Core.CoreWebView2ProcessFailedKind.RenderProcessUnresponsive })
+                await secondPane.HandleProcessFailureAsync(kind);
+            await secondPane.SendSmokeInputAsync("after-recoverable-webview-event\n");
+            await WaitForTerminalTextAsync(secondPane, "ECHO after-recoverable-webview-event");
             SessionTabs.SelectedItem = tab;
             await pane.VerifyKeyboardFocusAsync("return to first tab");
+            await secondPane.HandleProcessFailureAsync(Microsoft.Web.WebView2.Core.CoreWebView2ProcessFailedKind.RenderProcessExited);
+            if (secondPane.State != SessionState.Disconnected)
+                throw new InvalidOperationException("Losing the terminal document did not close its SSH session");
+            Pass("Recoverable WebView2 notifications preserve the live SSH roundtrip and a main renderer exit disconnects the affected tab");
             SessionTabs.TabItems.Remove(secondTab);
             _panes.Remove(secondPane);
             UpdateAllTabHeaders();
@@ -378,55 +413,199 @@ public sealed partial class MainWindow
         }
     }
 
-    private async Task VerifyLightWorkspaceMaterialsAsync()
+    private async Task VerifyWorkspaceMicaAsync()
     {
-        var materials = new Dictionary<string, string>();
-        foreach (var key in new[] { "WorkspaceSurfaceBrush", "WorkspaceElevatedBrush", "WorkspacePanelBrush", "WorkspaceInspectorBrush", "WorkspaceCardBrush", "WorkspaceCardHoverBrush", "WorkspaceFooterBrush", "TabViewItemHeaderBackgroundSelected" })
+        var host = new ConnectionProfile
         {
-            var brush = Application.Current.Resources.MergedDictionaries.Reverse()
-                .Select(dictionary => dictionary.ThemeDictionaries.TryGetValue("Light", out var theme) ? theme as ResourceDictionary : null)
-                .Select(dictionary => dictionary is not null && dictionary.TryGetValue(key, out var value) ? value as Microsoft.UI.Xaml.Media.SolidColorBrush : null)
-                .FirstOrDefault(value => value is not null);
-            if (brush is null || brush.Color.A > 60 || brush.Color.R != 255 || brush.Color.G != 255 || brush.Color.B != 255)
-                throw new InvalidOperationException("Light material is an opaque or tinted panel: " + key);
-            var color = brush.Color;
-            materials.Add(key, $"#{color.A:X2}{color.R:X2}{color.G:X2}{color.B:X2}");
+            Name = Localization.Text("Build server", "构建服务器"), Host = "build.example.test", Username = "deploy",
+            Authentication = AuthenticationKind.PrivateKey, PrivateKeyPath = "fixture-key",
+            HasSavedCredential = true, UseTmux = true, Group = Localization.Text("Development", "开发")
+        };
+        _allProfiles.Add(host);
+        var staging = new ConnectionProfile { Name = Localization.Text("Staging", "预发布"), Host = "staging.example.test", Username = "ops" };
+        _allProfiles.Add(staging);
+        RefreshProfiles(host.Id);
+        var normalSize = AppWindow.Size;
+        foreach (var (mode, theme) in new[] { ("light", ElementTheme.Light), ("dark", ElementTheme.Dark) })
+        {
+            await SavePreferencesAsync(_preferences with { Theme = mode });
+            OpenSettings("appearance");
+            await Task.Delay(150);
+            if (SettingsHost.Visibility != Visibility.Visible) throw new InvalidOperationException("Settings did not open");
+            CloseSettings();
+            SidebarToggleButton.Focus(FocusState.Programmatic);
+            Root.UpdateLayout();
+            await Task.Delay(200);
+            if (Root.ActualTheme != theme || HomeView.Visibility != Visibility.Visible ||
+                SelectedNameText.Text != host.Name || _panes.Count != 0 || Notice.IsOpen ||
+                SidebarSessionStatus.Visibility == Visibility.Visible || QuickConnectCard.Visibility == Visibility.Visible)
+                throw new InvalidOperationException("The workspace did not return to the selected offline host");
+            await VerifyWorkspaceMaterialsAsync();
+            await VerifyOverviewPaletteAsync();
+            await VerifyOverviewLayoutAsync("wide", host);
+            await DebugWindowCapture.CaptureAsync(this, Path.Combine(App.DataDirectory, $"overview-{mode}.png"));
+            var shortHost = host.Host;
+            try
+            {
+                host.Host = "ci-release-artifacts-01.production.eu-west.internal.build-platform.example.test";
+                RefreshProfiles(host.Id);
+                AppWindow.Resize(new Windows.Graphics.SizeInt32(900, 650));
+                await Task.Delay(250);
+                Root.UpdateLayout();
+                await VerifyOverviewLayoutAsync("compact", host);
+                await DebugWindowCapture.CaptureAsync(this, Path.Combine(App.DataDirectory, $"overview-{mode}-compact.png"));
+            }
+            finally
+            {
+                host.Host = shortHost;
+                AppWindow.Resize(normalSize);
+                RefreshProfiles(host.Id);
+            }
         }
-        await File.WriteAllTextAsync(Path.Combine(App.DataDirectory, "light-workspace-materials.json"),
-            JsonSerializer.Serialize(materials, new JsonSerializerOptions { WriteIndented = true }));
+        ProfileList.SelectedItem = _visibleProfiles.Single(row => row.Profile.Id == staging.Id);
+        SearchBox.Text = "no-such-host.invalid";
+        await WaitForStateAsync(() => _visibleProfiles.Count == 0 && NoProfiles.Visibility == Visibility.Visible &&
+            ClearOverviewSearchButton.ActualWidth > 0, "empty host search");
+        if (SelectedHostCard.Visibility == Visibility.Visible || QuickLaunchSection.Visibility == Visibility.Visible ||
+            DetailConnectButton.IsEnabled || NoSearchResultsCard.Visibility != Visibility.Visible ||
+            ClearOverviewSearchButton.ActualWidth <= 0)
+            throw new InvalidOperationException("The empty search still advertises the selected host or the first-run action");
+        var clearPeer = new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(ClearOverviewSearchButton);
+        ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)clearPeer.GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke)).Invoke();
+        await WaitForStateAsync(() => _visibleProfiles.Count == 2 && SelectedProfile?.Id == staging.Id &&
+            QuickLaunchSection.Visibility == Visibility.Visible && SelectedHostCard.Visibility == Visibility.Visible &&
+            NoSearchResultsCard.Visibility == Visibility.Collapsed && SearchBox.Text.Length == 0, "restored search selection");
+    }
+
+    private async Task VerifyOverviewLayoutAsync(string size, ConnectionProfile host)
+    {
+        HomeView.ChangeView(null, 0, null, disableAnimation: true);
+        Root.UpdateLayout();
+        await WaitForStateAsync(() => QuickLaunchRepeater.TryGetElement(0) is FrameworkElement { ActualHeight: > 0 }, "first host row layout");
+        var first = (FrameworkElement)QuickLaunchRepeater.TryGetElement(0);
+        var row = Bounds(first);
+        var summary = Bounds(OverviewSummary);
+        var card = Bounds(SelectedHostCard);
+        var action = Bounds(DetailConnectButton);
+        var copy = Bounds(CopyEndpointButton);
+        if (row.Y < card.Bottom - 1 || row.Bottom > summary.Y + 1 || row.Y >= HomeView.ViewportHeight)
+            throw new InvalidOperationException($"Host rows are not reachable before statistics at {size}: selected={card} first={row} summary={summary} viewport={HomeView.ViewportHeight}");
+        if (!DetailConnectButton.IsEnabled || action.Width < 30 || action.Height < 24 || !Inside(card, action) ||
+            action.X < -1 || action.Right > HomeView.ViewportWidth + 1 || action.Bottom > HomeView.ViewportHeight + 1)
+            throw new InvalidOperationException($"Selected connection action is clipped at {size}: action={action} selected={card} viewport={HomeView.ViewportWidth}x{HomeView.ViewportHeight}");
+        if (!CopyEndpointButton.IsEnabled || copy.Width <= 0 || !Inside(card, copy) ||
+            SelectedEndpointText.Text != $"{host.Username}@{host.Host}:{host.Port}" || !Inside(card, Bounds(SelectedEndpointText)))
+            throw new InvalidOperationException($"Selected endpoint or its copy action is clipped at {size}");
+        if (size == "compact" && !SelectedEndpointText.IsTextTrimmed && SelectedEndpointText.TextWrapping == TextWrapping.NoWrap)
+            throw new InvalidOperationException("The compact fixture did not exercise long endpoint handling");
+        await File.WriteAllTextAsync(Path.Combine(App.DataDirectory, $"overview-layout-{CurrentThemeName}-{size}.json"), JsonSerializer.Serialize(new
+        {
+            window = new { AppWindow.Size.Width, AppWindow.Size.Height }, viewport = new { HomeView.ViewportWidth, HomeView.ViewportHeight },
+            first = row.ToString(), summary = summary.ToString(), selected = card.ToString(), connect = action.ToString(), copy = copy.ToString(),
+            endpointTrimmed = SelectedEndpointText.IsTextTrimmed
+        }, new JsonSerializerOptions { WriteIndented = true }));
+
+        Windows.Foundation.Rect Bounds(FrameworkElement element) => element.TransformToVisual(HomeView).TransformBounds(
+            new Windows.Foundation.Rect(0, 0, element.ActualWidth, element.ActualHeight));
+        static bool Inside(Windows.Foundation.Rect container, Windows.Foundation.Rect element) =>
+            element.X >= container.X - 1 && element.Y >= container.Y - 1 &&
+            element.Right <= container.Right + 1 && element.Bottom <= container.Bottom + 1;
+    }
+
+    private string CurrentThemeName => Root.ActualTheme.ToString().ToLowerInvariant();
+
+    // Resolve ThemeResource on an element in this window. Its local RequestedTheme
+    // can differ from the process or Windows theme used by a dictionary indexer.
+    private Dictionary<string, string> InspectThemeBrushes(IEnumerable<string> keys)
+    {
+        var colors = new Dictionary<string, string>();
+        foreach (var key in keys.Distinct(StringComparer.Ordinal))
+        {
+            var probe = (Border)Microsoft.UI.Xaml.Markup.XamlReader.Load(
+                $"<Border xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' Visibility='Collapsed' Background='{{ThemeResource {key}}}'/>");
+            Root.Children.Add(probe);
+            try { colors.Add(key, BrushColor(probe.Background, key)); }
+            finally { Root.Children.Remove(probe); }
+        }
+        return colors;
+    }
+
+    private static string BrushColor(Brush? brush, string name)
+    {
+        if (brush is not SolidColorBrush solid || solid.Opacity != 1)
+            throw new InvalidOperationException($"Expected a system solid brush on {name}: {brush}");
+        var color = solid.Color;
+        return $"#{color.A:X2}{color.R:X2}{color.G:X2}{color.B:X2}";
+    }
+
+    private async Task VerifyWorkspaceMaterialsAsync()
+    {
+        if (SystemBackdrop is not MicaBackdrop { Kind: Microsoft.UI.Composition.SystemBackdrops.MicaKind.Base })
+            throw new InvalidOperationException("The workspace window does not use Mica Base");
+        var mappings = new Dictionary<string, string>
+        {
+            ["WorkspaceSurfaceBrush"] = "LayerFillColorDefaultBrush",
+            ["TabViewItemHeaderBackgroundSelected"] = "LayerFillColorDefaultBrush",
+            ["WorkspaceElevatedBrush"] = "CardBackgroundFillColorDefaultBrush",
+            ["WorkspaceCardBrush"] = "CardBackgroundFillColorDefaultBrush",
+            ["SettingsCardBrush"] = "CardBackgroundFillColorDefaultBrush",
+            ["WorkspacePanelBrush"] = "SubtleFillColorTransparentBrush",
+            ["WorkspaceInspectorBrush"] = "SubtleFillColorTransparentBrush",
+            ["WorkspaceFooterBrush"] = "SubtleFillColorTransparentBrush",
+            ["WorkspaceCardHoverBrush"] = "SubtleFillColorSecondaryBrush"
+        };
+        var colors = InspectThemeBrushes(mappings.Keys.Concat(mappings.Values));
+        foreach (var (key, systemKey) in mappings)
+            if (colors[key] != colors[systemKey])
+                throw new InvalidOperationException($"{key} resolved to {colors[key]}, expected {systemKey} ({colors[systemKey]})");
+        await File.WriteAllTextAsync(Path.Combine(App.DataDirectory, $"{CurrentThemeName}-workspace-materials.json"),
+            JsonSerializer.Serialize(colors, new JsonSerializerOptions { WriteIndented = true }));
     }
 
     private async Task VerifyOverviewPaletteAsync()
     {
-        var colors = new Dictionary<string, string>();
-        foreach (var (name, label) in new[] { ("Hosts", OverviewHostsValue), ("Vault", OverviewVaultValue), ("Profile", OverviewProfileValue) })
+        const string card = "CardBackgroundFillColorDefaultBrush", stroke = "CardStrokeColorDefaultBrush";
+        const string primary = "TextFillColorPrimaryBrush", secondary = "TextFillColorSecondaryBrush", subtle = "SubtleFillColorSecondaryBrush";
+        var system = InspectThemeBrushes([card, stroke, primary, secondary, subtle, "SubtleFillColorTransparentBrush", "LayerFillColorDefaultBrush", "SubtleFillColorTertiaryBrush"]);
+        var observed = new Dictionary<string, string>();
+        Check("mainSurface", MainContentFrame.Background, "SubtleFillColorTransparentBrush");
+        Check("sessionSurface", SessionsView.Background, "LayerFillColorDefaultBrush");
+        Check("sidebar.search", SearchBox.Background, "SubtleFillColorTertiaryBrush");
+        foreach (var (name, label) in new[] { ("hosts", OverviewHostsValue), ("vault", OverviewVaultValue), ("profile", OverviewProfileValue) })
         {
             DependencyObject? parent = label;
-            while (parent is not null && parent is not Button)
-                parent = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(parent);
-            if (parent is not Button button) throw new InvalidOperationException("Overview statistic has no actionable tile: " + name);
-            colors.Add(name, InspectFill(button.Background, name));
+            while (parent is not null && parent is not Button) parent = VisualTreeHelper.GetParent(parent);
+            if (parent is not Button button) throw new InvalidOperationException($"No actionable Overview tile for {name}");
+            Check(name + ".fill", button.Background, card);
+            Check(name + ".stroke", button.BorderBrush, stroke);
+            Check(name + ".text", label.Foreground, primary);
+            var caption = SmokeVisualDescendants<TextBlock>(button).First(text =>
+                text != label && text.Text.Length > 1 && !string.IsNullOrWhiteSpace(text.Text));
+            Check(name + ".caption", caption.Foreground, secondary);
         }
-        if (colors.Values.Distinct().Count() != 3)
-            throw new InvalidOperationException("Overview statistics do not distinguish their semantic palettes");
-        var index = 0;
-        foreach (var chip in SelectedHostChips.Children.OfType<Border>())
+        Check("selectedHost.fill", SelectedHostCard.Background, card);
+        Check("selectedHost.stroke", SelectedHostCard.BorderBrush, stroke);
+        var cards = _visibleProfiles.Select((row, index) => QuickLaunchRepeater.TryGetElement(index)).OfType<Border>().ToArray();
+        if (cards.Length == 0) throw new InvalidOperationException("No realized quick-launch host cards");
+        for (var i = 0; i < cards.Length; i++)
         {
-            if (chip.BorderThickness.Left != 1 || chip.BorderBrush is null)
-                throw new InvalidOperationException("Overview label is missing its subtle semantic border");
-            colors.Add("Chip" + index++, InspectFill(chip.Background, "host label"));
+            Check($"quickHost.{i}.fill", cards[i].Background, card);
+            Check($"quickHost.{i}.stroke", cards[i].BorderBrush, stroke);
         }
-        if (index < 5) throw new InvalidOperationException("Overview palette fixture lacks authentication, saved key, keepalive, reconnect and tmux labels");
-        await File.WriteAllTextAsync(Path.Combine(App.DataDirectory, "overview-palette.json"),
-            JsonSerializer.Serialize(colors, new JsonSerializerOptions { WriteIndented = true }));
+        Check("selectedHost.metadata", SelectedHostMetadata.Foreground, secondary);
+        var selected = SelectedProfile ?? throw new InvalidOperationException("Missing selected host");
+        if (SelectedHostMetadata.TextWrapping == TextWrapping.NoWrap ||
+            SelectedHostMetadata.Text.Contains("tmux", StringComparison.OrdinalIgnoreCase) != selected.UseTmux ||
+            !SelectedHostMetadata.Text.Contains(selected.KeepAliveSeconds.ToString(), StringComparison.Ordinal))
+            throw new InvalidOperationException("Selected host metadata must wrap and show its keepalive and tmux settings");
+        await File.WriteAllTextAsync(Path.Combine(App.DataDirectory, $"overview-palette-{CurrentThemeName}.json"),
+            JsonSerializer.Serialize(observed, new JsonSerializerOptions { WriteIndented = true }));
 
-        static string InspectFill(Microsoft.UI.Xaml.Media.Brush brush, string name)
+        void Check(string element, Brush brush, string key)
         {
-            if (brush is not Microsoft.UI.Xaml.Media.SolidColorBrush solid || solid.Color.A is 0 or > 96 ||
-                (solid.Color.R == 255 && solid.Color.G == 255 && solid.Color.B == 255))
-                throw new InvalidOperationException("Overview element retains an opaque or plain white fill: " + name);
-            var color = solid.Color;
-            return $"#{color.A:X2}{color.R:X2}{color.G:X2}{color.B:X2}";
+            var actual = BrushColor(brush, element);
+            if (actual != system[key]) throw new InvalidOperationException($"{element} is {actual}, expected {key} ({system[key]})");
+            observed.Add(element, actual);
         }
     }
 
@@ -537,10 +716,8 @@ public sealed partial class MainWindow
                 ApplySelectedHostSessionStatus([state]);
                 var row = new ProfileRow(new ConnectionProfile { Name = "state-regression" });
                 var reduced = ReduceSessionStates([state]);
-                var (hostFg, hostFill, hostBorder) = HostAccentPalette(row.Profile);
-                var (authFg, authFill) = AuthTagPalette(row.Profile.Authentication);
                 row.UpdateSession(1, state is SessionState.Connecting or SessionState.Reconnecting ? 1 : 0,
-                    reduced, StateBrush(reduced), StateFillBrush(reduced), hostFg, hostFill, hostBorder, authFg, authFill);
+                    reduced, StateBrush(reduced));
                 if (SelectedHostStatusText.Text != row.StatusLabel || row.StatusLabel != SessionStateLabel(state))
                     throw new Exception("Overview and sidebar disagree on session status " + state);
                 if (state != SessionState.Disconnected &&
@@ -589,7 +766,7 @@ public sealed partial class MainWindow
         {
             var current = (await repository.LoadAsync()).Single();
             // Reset the same test host to imported A before each source-switch path.
-            await repository.UpsertAsync(profile, originalSecret, current);
+            profile = (await repository.UpsertAsync(profile, originalSecret, current)).Single();
             var dialog = new ProfileDialog(WinRT.Interop.WindowNative.GetWindowHandle(this), profile, _preferences, originalSecret,
                 VaultProtectionMode.Dpapi, () => Task.FromResult<string?>(keyBPath));
             await SubmitAsync(dialog, async value =>
@@ -718,6 +895,42 @@ public sealed partial class MainWindow
         var originalSelection = SessionTabs.SelectedItem;
         try
         {
+            var imported = new ConnectionProfile
+            {
+                Name = "Imported encrypted key", Host = "127.0.0.1", Port = port, Username = "smoke",
+                Authentication = AuthenticationKind.PrivateKey, HasVaultPrivateKey = true, HasSavedCredential = true, AutoReconnect = false
+            };
+            var keyText = await File.ReadAllTextAsync(encryptedKeyPath);
+            if (SshSession.ImportedKeyNeedsPassphrase(await File.ReadAllTextAsync(keyPath)))
+                throw new Exception("An unencrypted imported OpenSSH key unexpectedly requires a passphrase");
+            var secret = new SavedCredential("", "", keyText);
+            var hosts = await _profileRepository.UpsertAsync(imported, secret, null);
+            _allProfiles.Clear(); _allProfiles.AddRange(hosts);
+            try
+            {
+                var opening = OpenConnectionAsync(imported);
+                var prompt = await WaitForDialogAsync("ConnectionCredentialDialog");
+                if (_panes.Any(pane => pane.Profile.Id == imported.Id))
+                    throw new Exception("The SSH terminal started before requesting the imported key's passphrase");
+                FindDescendantByName<PasswordBox>(prompt, "ConnectSecret")!.Password = "smoke-key-secret";
+                InvokeDialogButton(prompt, "PrimaryButton");
+                if (await _knownHosts.GetFingerprintAsync(imported.Host, imported.Port) is null)
+                    InvokeDialogButton(await WaitForDialogAsync("ServerIdentityDialog"), "SecondaryButton");
+                await opening.WaitAsync(TimeSpan.FromSeconds(20));
+                var connectedTab = SessionTabs.TabItems.OfType<TabViewItem>()
+                    .Single(tab => tab.Content is TerminalPane pane && pane.Profile.Id == imported.Id);
+                var connectedPane = (TerminalPane)connectedTab.Content;
+                await WaitForTerminalTextAsync(connectedPane, "SMOKE_READY");
+                if (connectedPane.State != SessionState.Connected || await _credentialStore.GetAsync(imported.Id) != secret)
+                    throw new Exception("First connection with an imported OpenSSH key did not preserve the ask-each-time setting");
+                await connectedPane.DisconnectAsync();
+                await CloseTabAsync(connectedTab);
+            }
+            finally
+            {
+                await _profileRepository.DeleteAsync(imported.Id, imported);
+                _allProfiles.RemoveAll(saved => saved.Id == imported.Id);
+            }
             foreach (var scenario in new[] { "password", "missing-key", "invalid-key", "passphrase" })
             {
                 var profile = new ConnectionProfile
@@ -756,7 +969,7 @@ public sealed partial class MainWindow
                             Root.RequestedTheme = ElementTheme.Light;
                             ShowError(Localization.Text("Authentication failed. Check your username, password or private key.", "身份验证失败，请检查用户名、密码或私钥。"));
                             await Task.Delay(200);
-                            await VerifyLightWorkspaceMaterialsAsync();
+                            await VerifyWorkspaceMaterialsAsync();
                             await DebugWindowCapture.CaptureAsync(this, Path.Combine(App.DataDirectory, "workspace-auth-failed-light.png"));
                         }
                         finally
@@ -808,7 +1021,7 @@ public sealed partial class MainWindow
                         {
                             Root.RequestedTheme = ElementTheme.Light;
                             await Task.Delay(200);
-                            await VerifyLightWorkspaceMaterialsAsync();
+                            await VerifyWorkspaceMaterialsAsync();
                             await DebugWindowCapture.CaptureAsync(this, Path.Combine(App.DataDirectory, "workspace-auth-recovered-light.png"));
                         }
                         finally { Root.RequestedTheme = savedTheme; }
@@ -818,7 +1031,7 @@ public sealed partial class MainWindow
                         throw new Exception("Successful recovery did not save the chosen credentials");
                     if (scenario == "password")
                     {
-                        var baseline = _allProfiles.Single(saved => saved.Id == profile.Id).Clone();
+                        var baseline = await _profileRepository.ReadConnectionAsync(_allProfiles.Single(saved => saved.Id == profile.Id));
                         using var canceled = new CancellationTokenSource();
                         await _dialogGate.WaitAsync();
                         try
@@ -830,9 +1043,8 @@ public sealed partial class MainWindow
                         }
                         finally { _dialogGate.Release(); }
                         await SaveTerminalAuthenticationAsync(terminal.Profile, new Credentials("must-not-save", ""), CancellationToken.None, baseline, () => false);
-                        var currentIndex = _allProfiles.FindIndex(saved => saved.Id == profile.Id);
-                        var edited = baseline.Clone(); edited.Username = "newly-edited-user";
-                        _allProfiles[currentIndex] = edited;
+                        var edited = baseline.Profile.Clone(); edited.Username = "newly-edited-user";
+                        await _profileRepository.UpsertAsync(edited, saved, baseline.Profile);
                         try
                         {
                             var refused = false;
@@ -840,7 +1052,11 @@ public sealed partial class MainWindow
                             catch (InvalidOperationException) { refused = true; }
                             if (!refused) throw new Exception("A reconnect save overwrote newer authentication settings");
                         }
-                        finally { _allProfiles[currentIndex] = baseline; }
+                        finally
+                        {
+                            var restored = await _profileRepository.UpsertAsync(baseline.Profile, saved, edited);
+                            _allProfiles.Clear(); _allProfiles.AddRange(restored);
+                        }
                         if ((await _credentialStore.GetAsync(profile.Id))?.Password != "smoke-password")
                             throw new Exception("Canceled, closed-tab or stale-profile save replaced successful credentials");
                     }
@@ -868,15 +1084,18 @@ public sealed partial class MainWindow
             RefreshProfiles(); UpdateSessionStatus();
         }
 
-        ContentDialog? FindAuthenticationDialog() => Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(Root.XamlRoot)
-            .Select(popup => popup.Child is ContentDialog candidate ? candidate :
-                FindDescendantByName<ContentDialog>(popup.Child, "AuthenticationRecoveryDialog"))
-            .FirstOrDefault(dialog => dialog?.Name == "AuthenticationRecoveryDialog");
+        ContentDialog? FindAuthenticationDialog() => FindDialog("AuthenticationRecoveryDialog");
+        Task<ContentDialog> WaitForAuthenticationDialogAsync() => WaitForDialogAsync("AuthenticationRecoveryDialog");
 
-        async Task<ContentDialog> WaitForAuthenticationDialogAsync()
+        ContentDialog? FindDialog(string name) => Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(Root.XamlRoot)
+            .Select(popup => popup.Child is ContentDialog candidate ? candidate :
+                FindDescendantByName<ContentDialog>(popup.Child, name))
+            .FirstOrDefault(dialog => dialog?.Name == name);
+
+        async Task<ContentDialog> WaitForDialogAsync(string name)
         {
-            await WaitForStateAsync(() => FindAuthenticationDialog() is not null, "native authentication recovery dialog");
-            var dialog = FindAuthenticationDialog()!;
+            await WaitForStateAsync(() => FindDialog(name) is not null, name);
+            var dialog = FindDialog(name)!;
             await WaitForStateAsync(() => FindDescendantByName<Button>(dialog, "PrimaryButton") is not null, "authentication dialog buttons");
             return dialog;
         }
@@ -1036,27 +1255,16 @@ public sealed partial class MainWindow
         var dictionary = Application.Current.Resources.MergedDictionaries
             .Select(resources => resources.ThemeDictionaries.TryGetValue("HighContrast", out var value) ? value as ResourceDictionary : null)
             .Single(resources => resources is not null && resources.ContainsKey("WorkspaceMutedBrush"))!;
-        foreach (var (state, foreground, fill) in new[]
+        foreach (var (state, foreground) in new[]
         {
-            (SessionState.Connected, "StatusConnectedBrush", "StatusConnectedFillBrush"),
-            (SessionState.Connecting, "StatusConnectingBrush", "StatusConnectingFillBrush"),
-            (SessionState.Reconnecting, "StatusConnectingBrush", "StatusConnectingFillBrush"),
-            (SessionState.Faulted, "StatusErrorBrush", "StatusErrorFillBrush"),
-            (SessionState.Disconnected, "StatusIdleBrush", "StatusIdleFillBrush")
+            (SessionState.Connected, "StatusConnectedBrush"),
+            (SessionState.Connecting, "StatusConnectingBrush"),
+            (SessionState.Reconnecting, "StatusConnectingBrush"),
+            (SessionState.Faulted, "StatusErrorBrush"),
+            (SessionState.Disconnected, "StatusIdleBrush")
         })
         {
             VerifyBrush(StateBrush(state, highContrast: true), foreground);
-            VerifyBrush(StateFillBrush(state, highContrast: true), fill);
-        }
-        var host = HostAccentPalette(new ConnectionProfile { Name = "contrast", Host = "127.0.0.1" }, highContrast: true);
-        VerifyBrush(host.Foreground, "SkyAccentBrush");
-        VerifyBrush(host.Fill, "SkySubtleBrush");
-        VerifyBrush(host.Border, "SkyBorderBrush");
-        foreach (var kind in new[] { AuthenticationKind.Password, AuthenticationKind.PrivateKey })
-        {
-            var tag = AuthTagPalette(kind, highContrast: true);
-            VerifyBrush(tag.Foreground, "VaultBadgeForegroundBrush");
-            VerifyBrush(tag.Fill, "VaultBadgeFillBrush");
         }
         VerifyBrush(ResolveThemeBrush("WorkspaceMutedBrush", Microsoft.UI.Colors.Red, Microsoft.UI.Colors.Blue, highContrast: true), "WorkspaceMutedBrush");
 
@@ -1070,19 +1278,20 @@ public sealed partial class MainWindow
     private async Task VerifyCanceledConnectionOpeningAsync()
     {
         using var lifetime = new CancellationTokenSource();
-        var credentials = new TaskCompletionSource<SavedCredential?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var connection = new TaskCompletionSource<SavedConnection>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var profile = new ConnectionProfile { Name = "canceled", Host = "127.0.0.1", Username = "synthetic" };
         var paneCount = _panes.Count;
         var tabCount = SessionTabs.TabItems.Count;
         var reads = 0;
-        var opening = OpenConnectionCoreAsync(new ConnectionProfile { Name = "canceled", Host = "127.0.0.1", Username = "synthetic" },
-            lifetime.Token, _ => { reads++; return credentials.Task; });
+        var opening = OpenConnectionCoreAsync(profile,
+            lifetime.Token, (_, _) => { reads++; return connection.Task; });
         if (reads != 1 || opening.IsCompleted) throw new InvalidOperationException("Credential loading was not suspended");
         lifetime.Cancel();
         await opening.WaitAsync(TimeSpan.FromSeconds(2));
-        credentials.TrySetResult(new SavedCredential("synthetic-password", ""));
+        connection.TrySetResult(new SavedConnection(profile, new SavedCredential("synthetic-password", "")));
         await Task.Yield();
         await OpenConnectionCoreAsync(new ConnectionProfile(), lifetime.Token,
-            _ => throw new InvalidOperationException("A closed window started another credential read"));
+            (_, _) => throw new InvalidOperationException("A closed window started another credential read"));
         if (_panes.Count != paneCount || SessionTabs.TabItems.Count != tabCount || _dialogOpen)
             throw new InvalidOperationException("Canceled credential loading created or prompted for a terminal");
     }

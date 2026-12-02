@@ -11,8 +11,7 @@ internal interface ISshTransport : IAsyncDisposable
     void Resize(uint columns, uint rows);
 }
 
-internal sealed class SshNetTransport(ConnectionProfile profile, Credentials credentials,
-    Func<string, string, CancellationToken, Task> verifyHostKey) : ISshTransport
+internal sealed class SshNetTransport(ConnectionProfile profile, Credentials credentials, HostKeyVerifier hostKeys) : ISshTransport
 {
     private readonly Channel<bool> _signals = Channel.CreateBounded<bool>(new BoundedChannelOptions(1)
     {
@@ -30,8 +29,9 @@ internal sealed class SshNetTransport(ConnectionProfile profile, Credentials cre
 
     public async Task ConnectAsync(uint columns, uint rows, CancellationToken ct)
     {
-        _connection = await TrustedSshConnection<SshClient>.ConnectAsync(profile, credentials, verifyHostKey,
-            info => new SshClient(info), ct).ConfigureAwait(false);
+        var fingerprint = await hostKeys.GetExpectedFingerprintAsync(ct).ConfigureAwait(false);
+        _connection = await TrustedSshConnection<SshClient>.ConnectAsync(profile, credentials, hostKeys.VerifyAsync,
+            info => new SshClient(info), ct, fingerprint).ConfigureAwait(false);
         _client = _connection.Client;
         _receiveLifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, _shutdown.Token);
         var receiveToken = _receiveLifetime.Token;

@@ -21,6 +21,7 @@ encrypted_key_path.write_bytes(client_key.export_private_key("openssh", passphra
 rejected_client_key_path = state_path.parent / "rejected_client_key"
 rejected_client_key_path.write_bytes(asyncssh.generate_private_key("ssh-ed25519").export_private_key("openssh"))
 listener = None
+transport_count = 0
 connection_count = 0
 metric_count = 0
 monitor_connection_samples = {}
@@ -86,6 +87,9 @@ class SftpServer(asyncssh.SFTPServer):
         return super().realpath(path)
 
     async def scandir(self, path):
+        if path == b"/bulk-upload":
+            with (state_path.parent / "bulk-upload-scans.txt").open("a", encoding="ascii") as scans:
+                scans.write("READDIR\n")
         async for entry in super().scandir(path):
             entry_path = posixpath.join(path, entry.filename)
             if entry_path in permission_modes:
@@ -142,6 +146,9 @@ class SftpServer(asyncssh.SFTPServer):
 
     async def write(self, file_obj, offset, data):
         path = b"/" + os.fsencode(Path(os.fsdecode(file_obj.name)).resolve().relative_to(sftp_root.resolve()).as_posix())
+        if path.startswith(b"/.drop-upload.bin.") and offset >= 32768:
+            self.connection.abort()
+            raise asyncssh.SFTPConnectionLost("Fixture disconnected during staging writes")
         if b"/preserve-mode-600.bin" in permission_modes and b"preserve-mode-600.bin" in path:
             if permission_modes.get(path) != 0o600:
                 raise asyncssh.SFTPPermissionDenied("Private staging file mode was not applied before writing")
@@ -152,6 +159,8 @@ class SftpServer(asyncssh.SFTPServer):
 
 class Server(asyncssh.SSHServer):
     def connection_made(self, connection):
+        global transport_count
+        transport_count += 1
         self.banner_id = None
 
     def connection_lost(self, error):
@@ -250,6 +259,8 @@ async def shell(process):
             if command == b"__SIZE__":
                 cols, rows, _, _ = process.term_size
                 process.stdout.write(f"SIZE {cols} {rows}\r\n".encode())
+            elif command == b"__TRANSPORT_COUNT__":
+                process.stdout.write(f"TOTAL_TRANSPORTS {transport_count} END\r\n".encode())
             elif command == b"__FLOW_BURST__":
                 for _ in range(256):
                     process.stdout.write(b"\r" * 32768)

@@ -10,7 +10,7 @@ public sealed class SshSession : IAsyncDisposable
     private readonly ConnectionProfile _profile;
     private Credentials _credentials;
     private readonly HostKeyVerifier _hostKeys;
-    private readonly Func<ConnectionProfile, Credentials, Func<string, string, CancellationToken, Task>, ISshTransport> _factory;
+    private readonly Func<ConnectionProfile, Credentials, HostKeyVerifier, ISshTransport> _factory;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
     private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
     private readonly SemaphoreSlim _writeGate = new(1, 1);
@@ -36,14 +36,35 @@ public sealed class SshSession : IAsyncDisposable
     public static bool NeedsAuthenticationUpdate(Exception failure) => failure is
         SshAuthenticationException or SshPassPhraseNullOrEmptyException or SshCredentialException;
 
+    public static bool ImportedKeyNeedsPassphrase(string content)
+    {
+        // The OpenSSH cipher and KDF names are inside the base64 container. Use
+        // the same parser as authentication for both OpenSSH and legacy PEM.
+        var bytes = Encoding.UTF8.GetBytes(content);
+        try
+        {
+            using var stream = new MemoryStream(bytes, writable: false);
+            using var key = new Renci.SshNet.PrivateKeyFile(stream);
+            return false;
+        }
+        catch (SshPassPhraseNullOrEmptyException) { return true; }
+        catch (Exception ex) when (ex is SshException or IOException or ArgumentException or
+            FormatException or System.Security.Cryptography.CryptographicException or NotSupportedException)
+        {
+            // Let the connection report the key format failure and offer credential recovery.
+            return false;
+        }
+        finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(bytes); }
+    }
+
     public SshSession(ConnectionProfile profile, Credentials credentials, KnownHostsStore knownHosts,
         Func<HostKeyChallenge, Task<HostKeyDecision>> confirmHostKey)
         : this(profile, credentials, knownHosts, confirmHostKey,
-            (p, c, verify) => new SshNetTransport(p, c, verify), Task.Delay) { }
+            (p, c, hostKeys) => new SshNetTransport(p, c, hostKeys), Task.Delay) { }
 
     internal SshSession(ConnectionProfile profile, Credentials credentials, KnownHostsStore knownHosts,
         Func<HostKeyChallenge, Task<HostKeyDecision>> confirmHostKey,
-        Func<ConnectionProfile, Credentials, Func<string, string, CancellationToken, Task>, ISshTransport> factory,
+        Func<ConnectionProfile, Credentials, HostKeyVerifier, ISshTransport> factory,
         Func<TimeSpan, CancellationToken, Task> delay)
     {
         _profile = profile.Clone();
@@ -96,7 +117,7 @@ public sealed class SshSession : IAsyncDisposable
                 {
                     SetState(generation, retries == 0 ? SessionState.Connecting : SessionState.Reconnecting,
                         retries == 0 ? CoreText.Get("Establishing a secure connection…", "正在建立安全连接…") : CoreText.Get($"Reconnecting ({retries}/{_profile.ReconnectAttempts})…", $"正在重连（{retries}/{_profile.ReconnectAttempts}）…"));
-                    transport = _factory(_profile, _credentials, _hostKeys.VerifyAsync);
+                    transport = _factory(_profile, _credentials, _hostKeys);
                     Volatile.Write(ref _transport, transport);
                     await transport.ConnectAsync(Volatile.Read(ref _columns), Volatile.Read(ref _rows), attempt.Token).ConfigureAwait(false);
                     ct.ThrowIfCancellationRequested();
@@ -315,12 +336,12 @@ internal sealed class HostKeyVerifier(string host, int port, KnownHostsStore sto
 {
     private string? _sessionFingerprint;
 
-    internal async Task<string?> GetExpectedFingerprintAsync() =>
-        _sessionFingerprint ??= await store.GetFingerprintAsync(host, port).ConfigureAwait(false);
+    internal async Task<string?> GetExpectedFingerprintAsync(CancellationToken ct = default) =>
+        _sessionFingerprint ??= await store.GetFingerprintAsync(host, port).WaitAsync(ct).ConfigureAwait(false);
 
     internal async Task VerifyAsync(string keyType, string fingerprint, CancellationToken ct)
     {
-        var previous = await GetExpectedFingerprintAsync().ConfigureAwait(false);
+        var previous = await GetExpectedFingerprintAsync(ct).ConfigureAwait(false);
         if (previous is not null)
         {
             if (!string.Equals(previous, fingerprint, StringComparison.Ordinal))

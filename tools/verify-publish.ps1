@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $output = Join-Path $root 'x64\Release'
-foreach ($asset in @('MicaShell.exe', 'MicaShell.pri', 'App.xbf', 'MainWindow.xbf', 'Themes\WorkspaceResources.xbf', 'coreclr.dll', 'Microsoft.UI.Xaml.dll', 'Assets\icon.ico', 'Assets\logo.png', 'Terminal\index.html', 'Terminal\vendor\xterm.js')) {
+foreach ($asset in @('MicaShell.exe', 'MicaShell.pri', 'App.xbf', 'MainWindow.xbf', 'Themes\WorkspaceResources.xbf', 'Themes\SettingsControlResources.xbf', 'coreclr.dll', 'Microsoft.UI.Xaml.dll', 'Assets\icon.ico', 'Assets\logo.png', 'Terminal\index.html', 'Terminal\vendor\xterm.js')) {
     if (!(Test-Path -LiteralPath (Join-Path $output $asset))) { throw "Missing published asset: $asset" }
 }
 $info = [Diagnostics.ProcessStartInfo]::new()

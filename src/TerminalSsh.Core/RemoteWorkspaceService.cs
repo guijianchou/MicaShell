@@ -161,30 +161,31 @@ public sealed class RemoteWorkspaceService : IAsyncDisposable
 
     public Task UploadAsync(string localPath, string remotePath, bool overwrite, CancellationToken ct = default) => RunAsync(async token =>
     {
-        ValidatePath(remotePath);
-        var temporary = RemoteTemporaryPath(remotePath);
+        ValidateMutationPath(remotePath);
         var client = Client;
         var connection = _sftp;
+        var slash = remotePath.LastIndexOf('/');
+        var directory = slash < 0 ? "." : slash == 0 ? "/" : remotePath[..slash];
+        var parent = await client.GetAsync(directory, token).ConfigureAwait(false);
+        // Resolve the parent separately so a legitimate directory link is usable,
+        // while an alias in the final component can never authorize replacement.
+        remotePath = parent.FullName.TrimEnd('/') + "/" + remotePath[(slash + 1)..];
+        var temporary = RemoteTemporaryPath(remotePath);
+        var fingerprint = _workspaceFingerprint ?? throw new InvalidOperationException("The workspace host identity was not verified.");
+        var staged = false;
         try
         {
-            var existing = await FindFileAsync(client, remotePath, token).ConfigureAwait(false);
-            if (existing?.IsSymbolicLink == true)
-                throw new IOException(CoreText.Get("A symbolic link cannot be replaced by an upload. Choose a different name.", "上传不能替换符号链接。请选择其他文件名。"));
+            var existing = await GetUploadTargetAsync(client, remotePath, token).ConfigureAwait(false);
             if (!overwrite && existing is not null)
                 throw new IOException(CoreText.Get("The remote file already exists. Confirm replacement before uploading.", "远端文件已存在，请先确认替换后再上传。"));
-            SftpFileAttributes? originalAttributes = null;
-            if (overwrite)
-            {
-                if (existing is not null)
-                {
-                    try { originalAttributes = await client.GetAttributesAsync(remotePath, token).ConfigureAwait(false); }
-                    catch (SftpPathNotFoundException) { }
-                }
-                if (originalAttributes is { IsRegularFile: false })
-                    throw new IOException(CoreText.Get("Only regular remote files can be replaced. Choose a different name.", "只能替换普通远端文件。请选择其他文件名。"));
-            }
+            var originalAttributes = existing?.Attributes;
+            if (originalAttributes is { IsRegularFile: false })
+                throw new IOException(CoreText.Get("Only regular remote files can be replaced. Choose a different name.", "只能替换普通远端文件。请选择其他文件名。"));
             await using var input = new FileStream(localPath, FileMode.Open, FileAccess.Read, FileShare.Read,
                 bufferSize: 65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            // The server may create the staging file and lose the connection before
+            // its acknowledgement arrives. Retain only this transfer's exact path.
+            staged = true;
             if (originalAttributes is not null)
             {
                 // Set the original mode on the empty, uniquely created staging file
@@ -196,51 +197,72 @@ public sealed class RemoteWorkspaceService : IAsyncDisposable
             if (originalAttributes is not null)
                 await PreservePermissionsAsync(client, temporary, originalAttributes, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
-            if ((await FindFileAsync(client, remotePath, token).ConfigureAwait(false))?.IsSymbolicLink == true)
-                throw new IOException(CoreText.Get("The destination became a symbolic link. The upload was not published.", "目标已变为符号链接，上传未发布。"));
-            if (!overwrite)
+            var destination = await GetUploadTargetAsync(client, remotePath, token).ConfigureAwait(false);
+            if (originalAttributes is null || destination is null)
             {
-                // Standard SFTP rename requires a nonexistent destination. Unlike a
-                // cached listing check, this also protects files created mid-transfer.
-                await client.RenameFileAsync(temporary, remotePath, token).ConfigureAwait(false);
-                return;
+                // GetAsync cannot distinguish a dangling link from a missing file
+                // on every server. MoveTo sends standard RENAME to the literal new
+                // name: an existing dangling link or a concurrently created file wins.
+                var source = await client.GetAsync(temporary, token).ConfigureAwait(false);
+                if (source.IsSymbolicLink || source.FullName != temporary)
+                    throw new IOException(CoreText.Get("The upload staging path changed.", "上传暂存路径已改变。"));
+                await Task.Run(() => source.MoveTo(remotePath), token).ConfigureAwait(false);
             }
-            // SFTP's POSIX rename extension replaces an existing file atomically. An
-            // unsupported server is allowed the ordinary rename only for a new name.
-            try { await Task.Run(() => client.RenameFile(temporary, remotePath, isPosix: true), token).ConfigureAwait(false); }
-            catch (SshException) when (!token.IsCancellationRequested)
+            else
             {
-                if (await client.ExistsAsync(remotePath, token).ConfigureAwait(false))
+                if (!destination.IsRegularFile)
+                    throw new IOException(CoreText.Get("Only regular remote files can be replaced.", "只能替换普通远端文件。"));
+                try { await Task.Run(() => client.RenameFile(temporary, remotePath, isPosix: true), token).ConfigureAwait(false); }
+                catch (SftpException ex) when (ex.StatusCode == StatusCode.OperationUnsupported)
+                {
                     throw new IOException(CoreText.Get(
                         "This server cannot replace the remote file atomically. The original file was preserved; upload with a different name.",
-                        "服务器无法原子替换远端文件。原文件已保留，请使用其他文件名上传。"));
-                await client.RenameFileAsync(temporary, remotePath, token).ConfigureAwait(false);
+                        "服务器无法原子替换远端文件。原文件已保留，请使用其他文件名上传。"), ex);
+                }
             }
+            staged = false;
         }
         catch (Exception) when (token.IsCancellationRequested)
         {
             // A cancelled upload can leave queued writes on its channel. A fresh
             // workspace connection removes only this operation's temporary path.
-            if (_workspaceFingerprint is { } fingerprint) _uploadCleanup.Add(_profile, fingerprint, temporary);
             _sftp = null;
             _ = FinishCancelledDownloadAsync(connection, null);
             throw new OperationCanceledException(token);
         }
         finally
         {
-            // Best effort: disconnected servers can leave a clearly named partial file.
-            if (!token.IsCancellationRequested && client.IsConnected)
-            {
-                using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-                try
-                {
-                    if (await FindFileAsync(client, temporary, cleanup.Token).ConfigureAwait(false) is { } file)
-                        await file.DeleteAsync(cleanup.Token).ConfigureAwait(false);
-                }
-                catch (Exception ex) when (ex is SshException or IOException or OperationCanceledException or ObjectDisposedException) { }
-            }
+            if (staged && (token.IsCancellationRequested || !await TryRemoveStagingFileAsync(client, temporary).ConfigureAwait(false)))
+                _uploadCleanup.Add(_profile, fingerprint, temporary);
         }
     }, ct);
+
+    private static async Task<bool> TryRemoveStagingFileAsync(SftpClient client, string temporary)
+    {
+        using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        try
+        {
+            if (!client.IsConnected) return false;
+            if (await FindFileAsync(client, temporary, cleanup.Token).ConfigureAwait(false) is { } file)
+                await file.DeleteAsync(cleanup.Token).ConfigureAwait(false);
+            return true;
+        }
+        catch (SftpPathNotFoundException) { return true; }
+        catch (Exception ex) when (ex is SshException or IOException or OperationCanceledException or ObjectDisposedException or System.Net.Sockets.SocketException)
+        {
+            return false;
+        }
+    }
+
+    private static async Task<ISftpFile?> GetUploadTargetAsync(SftpClient client, string absolutePath, CancellationToken token)
+    {
+        ISftpFile file;
+        try { file = await client.GetAsync(absolutePath, token).ConfigureAwait(false); }
+        catch (SftpPathNotFoundException) { return null; }
+        if (file.IsSymbolicLink || file.FullName != absolutePath)
+            throw new IOException(CoreText.Get("A symbolic link cannot be replaced by an upload. Choose a different name.", "上传不能替换符号链接。请选择其他文件名。"));
+        return file;
+    }
 
     public Task DownloadAsync(string remotePath, string localPath, CancellationToken ct = default) =>
         DownloadAsync(remotePath, localPath, overwrite: false, ct);

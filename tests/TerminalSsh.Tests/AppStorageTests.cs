@@ -257,7 +257,38 @@ public sealed class AppStorageTests : IDisposable
         Assert.True(Directory.Exists(Path.Combine(oldConfig, pendingName)));
         using var recovered = new ConfigVault(oldConfig);
         if (pendingName == ".vault-rotation") Assert.True(await recovered.TryUnlockAsync("synthetic-master"));
-        Assert.Single(await new ProfileRepository(oldConfig, recovered).LoadAsync());
+        var original = Assert.Single(await new ProfileRepository(oldConfig, recovered).LoadAsync());
+        var restarted = AppStorage.Resolve(Executable, LocalAppData, [], false);
+        await restarted.MigrateLegacyAsync(Legacy);
+        using var migrated = new ConfigVault(restarted.ConfigDirectory);
+        if (pendingName == ".vault-rotation") Assert.True(await migrated.TryUnlockAsync("synthetic-master"));
+        Assert.Equal(original.Username, Assert.Single(await new ProfileRepository(restarted.ConfigDirectory, migrated).LoadAsync()).Username);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MissingLegacyVaultKeyPreservesBothLocationsAndCanBeRestored(bool perProfile)
+    {
+        var source = perProfile ? Path.Combine(Legacy, "profiles", "default", "config") : Legacy;
+        var profile = new ConnectionProfile { Name = "cold-host", Host = "fixture.invalid", Username = "alice" };
+        using (var vault = new ConfigVault(source))
+            await new ProfileStore(source, vault).SaveAsync([profile]);
+        var key = Path.Combine(source, "vault-key.json");
+        var connections = Path.Combine(source, "connections.json");
+        var originalKey = await File.ReadAllBytesAsync(key);
+        var originalHosts = await File.ReadAllBytesAsync(connections);
+        File.Delete(key);
+        var storage = AppStorage.Resolve(Executable, LocalAppData, [], false);
+        await Assert.ThrowsAsync<InvalidDataException>(() => storage.MigrateLegacyAsync(Legacy));
+        Assert.False(File.Exists(key));
+        Assert.False(Directory.Exists(storage.ConfigDirectory));
+        Assert.Equal(originalHosts, await File.ReadAllBytesAsync(connections));
+
+        await File.WriteAllBytesAsync(key, originalKey);
+        await storage.MigrateLegacyAsync(Legacy);
+        using var reopened = new ConfigVault(storage.ConfigDirectory);
+        Assert.Equal(profile.Id, Assert.Single(await new ProfileRepository(storage.ConfigDirectory, reopened).LoadAsync()).Id);
     }
 
     private async Task WriteLegacyAsync()

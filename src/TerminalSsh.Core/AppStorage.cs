@@ -175,6 +175,11 @@ public sealed record AppStorage
         foreach (var (name, bytes) in payloads)
         {
             using var document = JsonDocument.Parse(bytes);
+            if (name is "connections.json" or "known-hosts.json" or "credentials.vault" &&
+                ConfigVault.IsEncryptedEnvelope(document.RootElement) && !payloads.ContainsKey("vault-key.json"))
+                throw new InvalidDataException(CoreText.Get(
+                    "The previous workspace is missing its vault key. Restore the matching vault-key.json and retry migration.",
+                    "旧工作区缺少保险库密钥。请恢复匹配的 vault-key.json 后重试迁移。"));
             if (name == "preferences.json")
             {
                 var prefs = JsonSerializer.Deserialize<AppPreferences>(bytes, JsonStorage.Options) ?? throw InvalidLegacy(name);

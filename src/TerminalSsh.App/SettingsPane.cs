@@ -11,7 +11,7 @@ using Windows.UI.ViewManagement;
 
 namespace TerminalSsh.App;
 
-/// <summary>A MicaAlt-integrated settings surface; the owner keeps session controls mounted behind it.</summary>
+/// <summary>A settings surface on the window's Mica backdrop. The owner keeps session controls mounted behind it.</summary>
 internal sealed class SettingsPane : UserControl
 {
     private readonly AppStorage _storage;
@@ -53,7 +53,13 @@ internal sealed class SettingsPane : UserControl
         _credentialStore = credentialStore;
         _onVaultChanged = onVaultChanged;
         _save = save;
-        _showDialog = showDialog;
+        ApplySettingsControlResources(this);
+        _showDialog = dialog =>
+        {
+            // ContentDialog is hosted in a popup, outside the settings visual tree.
+            ApplySettingsControlResources(dialog);
+            return showDialog(dialog);
+        };
         Language = Localization.CurrentLanguage;
         HorizontalContentAlignment = HorizontalAlignment.Stretch;
         VerticalContentAlignment = VerticalAlignment.Stretch;
@@ -62,7 +68,7 @@ internal sealed class SettingsPane : UserControl
         root.ColumnDefinitions.Add(_navColumn);
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        // Left navigation column over pure MicaAlt (matches main workspace sidebar)
+        // Let the window's Mica show through the navigation column.
         var sidebar = new Grid { Padding = new Thickness(2, 4, 10, 2), RowSpacing = 8 };
         sidebar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         sidebar.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -97,9 +103,9 @@ internal sealed class SettingsPane : UserControl
         sidebar.Children.Add(footer);
         root.Children.Add(sidebar);
 
-        // Right elevated frosted surface (identical Mica layering to workspace card)
+        // Keep the page on the window's Mica surface; one divider separates navigation.
         var surface = (Border)Microsoft.UI.Xaml.Markup.XamlReader.Load(
-            "<Border xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' Background='{ThemeResource WorkspaceSurfaceBrush}' BorderBrush='{ThemeResource WorkspaceDividerBrush}' BorderThickness='1' CornerRadius='10'/>");
+            "<Border xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' BorderBrush='{ThemeResource WorkspaceDividerBrush}' BorderThickness='1,0,0,0'/>");
         var pages = new Grid();
         pages.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         pages.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -154,6 +160,12 @@ internal sealed class SettingsPane : UserControl
         _navList.SelectedItem = _sections[_active];
         Render(animate: false);
     }
+
+    private static void ApplySettingsControlResources(FrameworkElement scope) =>
+        scope.Resources.MergedDictionaries.Add(new ResourceDictionary
+        {
+            Source = new Uri("ms-appx:///Themes/SettingsControlResources.xaml")
+        });
 
     public void Update(AppPreferences preferences)
     {
@@ -334,9 +346,8 @@ internal sealed class SettingsPane : UserControl
         var isMaster = _vault.ProtectionMode == VaultProtectionMode.Passphrase;
         var panel = new StackPanel { Spacing = 10 };
 
-        var badge = (Border)Microsoft.UI.Xaml.Markup.XamlReader.Load(isMaster
-            ? "<Border xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' Background='{ThemeResource StatusConnectedFillBrush}' BorderBrush='{ThemeResource AccentMintBorderBrush}' BorderThickness='1' CornerRadius='12' Padding='10,3' HorizontalAlignment='Left'/>"
-            : "<Border xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' Background='{ThemeResource VaultBadgeFillBrush}' BorderBrush='{ThemeResource VaultBadgeBorderBrush}' BorderThickness='1' CornerRadius='12' Padding='10,3' HorizontalAlignment='Left'/>");
+        var badge = (Border)Microsoft.UI.Xaml.Markup.XamlReader.Load(
+            "<Border xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' Background='{ThemeResource SubtleFillColorSecondaryBrush}' BorderBrush='{ThemeResource CardStrokeColorDefaultBrush}' BorderThickness='1' CornerRadius='12' Padding='10,3' HorizontalAlignment='Left'/>");
         var badgeText = new TextBlock
         {
             Text = isMaster
@@ -497,7 +508,7 @@ internal sealed class SettingsPane : UserControl
     {
         var identity = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14, Margin = new Thickness(0, 0, 0, 4) };
         identity.Children.Add(new Image { Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri("ms-appx:///Assets/logo.png")), Width = 56, Height = 56 });
-        var version = Assembly.GetEntryAssembly()?.GetName().Version?.ToString(3) ?? "0.1.0";
+        var version = typeof(App).Assembly.GetName().Version!.ToString(3);
         var description = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
         description.Children.Add(new TextBlock { Text = "MicaShell", FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
         description.Children.Add(Description(T($"Version {version}", $"版本 {version}")));
@@ -721,7 +732,7 @@ internal sealed class SettingsPane : UserControl
         }
         else Grid.SetColumnSpan(labels, 2);
         var border = (Border)Microsoft.UI.Xaml.Markup.XamlReader.Load(
-            "<Border xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' Padding='18,14' MinHeight='68' CornerRadius='8' Background='{ThemeResource WorkspaceCardBrush}' BorderBrush='{ThemeResource WorkspaceSubtleStrokeBrush}' BorderThickness='1' HorizontalAlignment='Stretch' />");
+            "<Border xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' Padding='18,14' MinHeight='68' CornerRadius='8' Background='{ThemeResource SettingsCardBrush}' BorderBrush='{ThemeResource WorkspaceSubtleStrokeBrush}' BorderThickness='1' HorizontalAlignment='Stretch' />");
         border.Child = grid;
         if (inline && control is FrameworkElement inlineControl)
         {
@@ -852,6 +863,134 @@ internal sealed class SettingsPane : UserControl
         UpdateContentWidth();
         UpdateLayout();
         _scroll.ChangeView(0, 0, null, disableAnimation: true);
+    }
+
+    internal async Task VerifyInputMaterialsForSmokeAsync(Func<string, Task> capture)
+    {
+        var observations = new Dictionary<string, string>();
+        foreach (var (mode, index, theme) in new[] { ("light", 1, ElementTheme.Light), ("dark", 0, ElementTheme.Dark) })
+        {
+            await SelectSectionForSmokeAsync("appearance");
+            var themeChoice = Descendants<ComboBox>(_section).First();
+            themeChoice.SelectedIndex = index;
+            await WaitForSaveAsync();
+            UpdateLayout();
+            if (ActualTheme != theme || App.Preferences.Theme != mode)
+                throw new InvalidOperationException($"Changing the settings theme did not apply {mode}");
+
+            var fontChoice = Descendants<ComboBox>(_section).Last();
+            _navList.Focus(FocusState.Programmatic);
+            await Task.Delay(150);
+            var comboFace = TemplatePart<Border>(fontChoice, "Background");
+            var halo = TemplatePart<Border>(fontChoice, "HighlightBackground");
+            RecordFill(mode + ".combo.normal", comboFace.Background);
+            fontChoice.IsEnabled = false;
+            await Task.Delay(150);
+            RecordFill(mode + ".combo.disabled", comboFace.Background);
+            fontChoice.IsEnabled = true;
+            if (!fontChoice.Focus(FocusState.Keyboard)) throw new InvalidOperationException("Could not focus font ComboBox");
+            await Task.Delay(150);
+            var pill = TemplatePart<Microsoft.UI.Xaml.Shapes.Rectangle>(fontChoice, "Pill");
+            if (fontChoice.FocusState != FocusState.Keyboard || pill.Opacity <= 0 || !VisibleBrush(pill.Fill))
+                throw new InvalidOperationException($"No visible keyboard focus indicator on the {mode} ComboBox");
+            RecordFill(mode + ".combo.focused", comboFace.Background);
+            if (halo.Opacity > 0) RecordFill(mode + ".combo.focusOverlay", halo.Background);
+            await capture($"settings-appearance-{mode}.png");
+
+            await SelectSectionForSmokeAsync("terminal");
+            var number = Descendants<NumberBox>(_section).First();
+            var editor = TemplatePart<TextBox>(number, "InputBox");
+            var outline = TemplatePart<Border>(editor, "BorderElement");
+            _navList.Focus(FocusState.Programmatic);
+            await Task.Delay(150);
+            RecordFill(mode + ".number.normal", outline.Background);
+            number.IsEnabled = false;
+            await Task.Delay(150);
+            RecordFill(mode + ".number.disabled", outline.Background);
+            number.IsEnabled = true;
+            if (Descendants<TextBox>(_section).Any(input => input.FocusState != FocusState.Unfocused))
+                throw new InvalidOperationException("An input still has focus in the terminal settings normal-state capture");
+            await capture($"settings-terminal-{mode}-normal.png");
+            var normalStroke = outline.BorderBrush;
+            var normalThickness = outline.BorderThickness;
+            if (!editor.Focus(FocusState.Keyboard)) throw new InvalidOperationException("Could not focus NumberBox editor");
+            await Task.Delay(150);
+            RecordFill(mode + ".number.focused", outline.Background);
+            if (editor.FocusState != FocusState.Keyboard || !VisibleBrush(outline.BorderBrush) ||
+                outline.BorderThickness.Bottom <= 0 ||
+                (Equals(outline.BorderBrush, normalStroke) && outline.BorderThickness.Equals(normalThickness)))
+                throw new InvalidOperationException($"No visible focus border on the {mode} NumberBox editor");
+            await capture($"settings-terminal-{mode}.png");
+
+            await SelectSectionForSmokeAsync("storage");
+            var plainButton = Descendants<Button>(_section).Single(button =>
+                Equals(button.Content, T("Clear saved passwords & keys", "清除已保存密码与私钥")));
+            RecordFill(mode + ".button.normal", TemplatePart<ContentPresenter>(plainButton, "ContentPresenter").Background);
+            var open = PromptSetMasterPasswordAsync(changing: false);
+            ContentDialog? passwordDialog = null;
+            try
+            {
+                var deadline = DateTime.UtcNow.AddSeconds(5);
+                while (passwordDialog is null && DateTime.UtcNow < deadline)
+                {
+                    await Task.Delay(25);
+                    passwordDialog = VisualTreeHelper.GetOpenPopupsForXamlRoot(XamlRoot)
+                        .Select(popup => popup.Child is ContentDialog direct ? direct : Descendants<ContentDialog>(popup.Child).FirstOrDefault())
+                        .FirstOrDefault(dialog => dialog?.Content is StackPanel panel && panel.Children.OfType<PasswordBox>().Any());
+                }
+                if (passwordDialog is null) throw new TimeoutException("Master password dialog did not open");
+                var boxes = ((StackPanel)passwordDialog.Content).Children.OfType<PasswordBox>().ToArray();
+                if (boxes.Length != 2 || boxes.Any(box => box.ActualTheme != theme))
+                    throw new InvalidOperationException("Master-password fields did not open in the current theme");
+                // Popup enumeration can return the dialog before WinUI finishes opening
+                // it and attaches the fields to the keyboard focus scope.
+                var focusDeadline = DateTime.UtcNow.AddSeconds(5);
+                while (boxes[1].FocusState != FocusState.Keyboard && DateTime.UtcNow < focusDeadline)
+                {
+                    await Task.Delay(50);
+                    if (boxes.All(box => box.IsLoaded && box.ActualWidth > 0 && box.ActualHeight > 0))
+                        boxes[1].Focus(FocusState.Keyboard);
+                }
+                if (boxes[1].FocusState != FocusState.Keyboard) throw new TimeoutException("Master-password confirmation field did not gain keyboard focus");
+                await Task.Delay(150);
+                RecordFill(mode + ".dialog.password.normal", TemplatePart<Border>(boxes[0], "BorderElement").Background);
+                RecordFill(mode + ".dialog.password.focused", TemplatePart<Border>(boxes[1], "BorderElement").Background);
+                await capture($"settings-master-password-{mode}.png");
+            }
+            finally
+            {
+                if (passwordDialog is not null) { passwordDialog.Hide(); await open; }
+            }
+            if (_vault.RequiresPassphrase) throw new InvalidOperationException("Dismissing the dialog changed vault protection");
+        }
+        await File.WriteAllTextAsync(Path.Combine(_storage.RootDirectory, "settings-input-materials.json"),
+            System.Text.Json.JsonSerializer.Serialize(observations, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+
+        static T TemplatePart<T>(Control control, string name) where T : FrameworkElement
+        {
+            control.ApplyTemplate();
+            control.UpdateLayout();
+            return Descendants<T>(control).FirstOrDefault(part => part.Name == name && part.ActualWidth > 0)
+                ?? throw new InvalidOperationException($"Missing visible {control.GetType().Name} template part {name}");
+        }
+        void RecordFill(string state, Brush? brush)
+        {
+            if (brush is not SolidColorBrush solid)
+                throw new InvalidOperationException($"{state} has an unexpected fill: {brush?.GetType().Name}");
+            var color = solid.Color;
+            var alpha = color.A * solid.Opacity;
+            if (alpha >= 128)
+                throw new InvalidOperationException($"{state} masks the backdrop: {color} opacity={solid.Opacity}");
+            if (color.R != color.G || color.G != color.B)
+                throw new InvalidOperationException($"{state} adds a color tint to the system backdrop: {color}");
+            observations.Add(state, $"{color} opacity={solid.Opacity}");
+        }
+        static bool VisibleBrush(Brush? brush) => brush switch
+        {
+            SolidColorBrush solid => solid.Opacity > 0 && solid.Color.A > 0,
+            GradientBrush gradient => gradient.Opacity > 0 && gradient.GradientStops.Any(stop => stop.Color.A > 0),
+            _ => false
+        };
     }
 
     internal void VerifyLayoutBounds(string phase)

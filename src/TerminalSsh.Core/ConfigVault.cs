@@ -269,7 +269,7 @@ public sealed class ConfigVault : IDisposable
             if (envelope.Version != EnvelopeVersion || envelope.Alg != KeyAlgorithm || envelope.Purpose != purpose)
                 throw new InvalidDataException(CoreText.Get("The encrypted configuration header does not match this file. The original file was preserved.", "加密配置头与当前文件不匹配。原文件已保留。"));
 
-            var plaintext = DecryptBytes(envelope, await EnsureUnlockedCoreAsync().ConfigureAwait(false), purpose);
+            var plaintext = DecryptBytes(envelope, await EnsureUnlockedCoreAsync(createIfMissing: false).ConfigureAwait(false), purpose);
             try
             {
                 var value = JsonSerializer.Deserialize<T>(plaintext, JsonStorage.Options)
@@ -318,8 +318,9 @@ public sealed class ConfigVault : IDisposable
         finally { _gate.Release(); }
     }
 
-    internal async Task<IReadOnlyList<ConnectionProfile>> AccessProfilesAsync(
-        Action<List<ConnectionProfile>, Dictionary<string, SavedCredential>>? mutation, CancellationToken ct)
+    internal async Task<T> AccessProfilesAsync<T>(
+        Action<List<ConnectionProfile>, Dictionary<string, SavedCredential>>? mutation,
+        Func<List<ConnectionProfile>, Dictionary<string, SavedCredential>, T> select, CancellationToken ct)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var fileGates = await AcquireSensitiveFileGatesAsync(ct).ConfigureAwait(false);
@@ -332,9 +333,9 @@ public sealed class ConfigVault : IDisposable
                 // Callers must compare their expected profile to this recovered, authoritative state.
                 await RecoverPendingCoreAsync().ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
-                var (profiles, _) = await ReadEncryptedJsonCoreAsync<List<ConnectionProfile>>(
+                var (profiles, plaintextProfiles) = await ReadEncryptedJsonCoreAsync<List<ConnectionProfile>>(
                     Path.Combine(_directory, "connections.json"), "connections").ConfigureAwait(false);
-                var (credentials, _) = await ReadEncryptedJsonCoreAsync<Dictionary<string, SavedCredential>>(
+                var (credentials, plaintextCredentials) = await ReadEncryptedJsonCoreAsync<Dictionary<string, SavedCredential>>(
                     Path.Combine(_directory, "credentials.vault"), "credentials").ConfigureAwait(false);
                 profiles ??= [];
                 credentials ??= new(StringComparer.Ordinal);
@@ -345,10 +346,13 @@ public sealed class ConfigVault : IDisposable
                     mutation(profiles, credentials);
                     ProfileStore.Validate(profiles);
                     ValidateCredentialMap(credentials);
+                }
+                if (mutation is not null || plaintextProfiles || plaintextCredentials)
+                {
                     ct.ThrowIfCancellationRequested();
                     await CommitProfilesCoreAsync(profiles, credentials, ct).ConfigureAwait(false);
                 }
-                return profiles.Select(profile => profile.Clone()).ToArray();
+                return select(profiles, credentials);
             }
             finally { _gate.Release(); }
         }
@@ -596,12 +600,12 @@ public sealed class ConfigVault : IDisposable
         public string? KeyIdentity { get; set; }
     }
 
-    private async Task<byte[]> EnsureUnlockedCoreAsync()
+    private async Task<byte[]> EnsureUnlockedCoreAsync(bool createIfMissing = true)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (!File.Exists(_keyPath))
         {
-            if (_dek is not null)
+            if (!createIfMissing || _dek is not null || await HasEncryptedFilesCoreAsync().ConfigureAwait(false))
                 throw new InvalidDataException(CoreText.Get("The vault key file is missing. Original files were preserved.", "保险库密钥文件缺失。原文件已保留。"));
             // First-time initialization: create a DPAPI-protected random 256-bit DEK.
             var fresh = RandomNumberGenerator.GetBytes(DekLength);
@@ -638,6 +642,20 @@ public sealed class ConfigVault : IDisposable
         _keyIdentity = identity;
         _mode = VaultProtectionMode.Dpapi;
         return _dek!;
+    }
+
+    // First writes may upgrade legacy plaintext, but must never initialize a new
+    // key beside ciphertext belonging to an earlier vault.
+    private async Task<bool> HasEncryptedFilesCoreAsync()
+    {
+        foreach (var name in SensitiveFileNames)
+        {
+            var path = Path.Combine(_directory, name);
+            if (!File.Exists(path)) continue;
+            using var document = JsonDocument.Parse(await File.ReadAllBytesAsync(path).ConfigureAwait(false));
+            if (IsEncryptedEnvelope(document.RootElement)) return true;
+        }
+        return false;
     }
 
     private async Task<VaultKeyDocument> ReadKeyDocumentAsync()
@@ -803,7 +821,7 @@ public sealed class ConfigVault : IDisposable
         }
     }
 
-    private static bool IsEncryptedEnvelope(JsonElement root) =>
+    internal static bool IsEncryptedEnvelope(JsonElement root) =>
         root.ValueKind == JsonValueKind.Object &&
         root.TryGetProperty("format", out var format) &&
         format.ValueKind == JsonValueKind.String &&

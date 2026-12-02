@@ -1,4 +1,3 @@
-using System.Collections.ObjectModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -18,7 +17,7 @@ internal sealed class RemoteToolsPane : UserControl, IAsyncDisposable
     private readonly CancellationTokenSource _lifetime = new();
     private CancellationTokenSource _connectionLifetime = new();
     private readonly SemaphoreSlim _operations = new(1, 1);
-    private readonly ObservableCollection<FileRow> _files = [];
+    private IReadOnlyList<FileRow> _files = [];
     private readonly ListView _list;
     private readonly TextBox _path;
     private readonly Button _up, _home, _refresh, _upload, _newFolder, _download, _more, _cancel;
@@ -127,10 +126,9 @@ internal sealed class RemoteToolsPane : UserControl, IAsyncDisposable
         {
             if (e.Key != VirtualKey.Enter) return;
             e.Handled = true;
-            var requestedPath = _path.Text;
-            await RunAsync(ct => LoadDirectoryAsync(requestedPath, ct), T("Opening directory…", "正在打开目录…"));
+            await OpenTypedPathAsync();
         };
-        _list.ItemsSource = _files;
+        _path.LostFocus += (_, _) => _path.Text = _hasListing ? _currentPath : "";
         var rowStyle = new Style(typeof(ListViewItem));
         rowStyle.Setters.Add(new Setter(HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch));
         rowStyle.Setters.Add(new Setter(MinHeightProperty, 28d));
@@ -190,7 +188,10 @@ internal sealed class RemoteToolsPane : UserControl, IAsyncDisposable
             _connectionLifetime = new CancellationTokenSource();
             _connected = _hasListing = _autoLoadAttempted = false;
             _lastError = null;
-            _files.Clear();
+            _files = [];
+            _list.ItemsSource = _files;
+            _currentPath = "/";
+            _path.Text = "";
             CloseMenus();
             SetStatus(state is SessionState.Connecting or SessionState.Reconnecting
                 ? T("Waiting for SSH connection…", "正在等待 SSH 连接…")
@@ -304,6 +305,13 @@ internal sealed class RemoteToolsPane : UserControl, IAsyncDisposable
 
     private async Task LoadHomeAsync(CancellationToken ct) => await LoadDirectoryAsync(await _remote.GetHomeDirectoryAsync(ct), ct);
 
+    private async Task OpenTypedPathAsync()
+    {
+        var requested = _path.Text;
+        try { await RunAsync(ct => LoadDirectoryAsync(requested, ct), T("Opening directory…", "正在打开目录…")); }
+        finally { _path.Text = _hasListing ? _currentPath : ""; }
+    }
+
     private async Task LoadDirectoryAsync(string path, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(path)) { SetStatus(T("Enter a remote directory", "请输入远端目录")); return; }
@@ -312,9 +320,8 @@ internal sealed class RemoteToolsPane : UserControl, IAsyncDisposable
         ct.ThrowIfCancellationRequested();
         _currentPath = path;
         _path.Text = path;
-        _files.Clear();
-        foreach (var entry in entries.OrderByDescending(f => f.IsDirectory).ThenBy(f => f.Name, StringComparer.OrdinalIgnoreCase))
-            if (entry.Name is not "." and not "..") _files.Add(new FileRow(entry));
+        _files = entries.Select(entry => new FileRow(entry)).ToArray();
+        _list.ItemsSource = _files;
         _hasListing = true;
         SetStatus(T($"{_files.Count} items · SFTP", $"{_files.Count} 项 · SFTP"));
     }
@@ -329,7 +336,7 @@ internal sealed class RemoteToolsPane : UserControl, IAsyncDisposable
         var file = await picker.PickSingleFileAsync().AsTask(ct);
         ct.ThrowIfCancellationRequested();
         if (file is null) { SetStatus(T("Upload canceled", "已取消上传")); return; }
-        var existing = (await _remote.ListDirectoryAsync(_currentPath, ct)).FirstOrDefault(f => f.Name == file.Name);
+        var existing = _files.FirstOrDefault(f => f.Name == file.Name)?.Entry;
         var overwrite = false;
         if (existing is not null)
         {
@@ -567,6 +574,15 @@ internal sealed class RemoteToolsPane : UserControl, IAsyncDisposable
         if (_files.Count == 0) throw new Exception("The automatic SFTP fixture listing was empty");
         if (_list.ActualWidth < 300 || _list.ActualHeight < 40)
             throw new Exception($"The file dock has no useful native list viewport: {_list.ActualWidth} x {_list.ActualHeight}");
+        var directory = _currentPath;
+        var listing = _files;
+        _path.Text = JoinPath(directory, "fixture-missing-" + Guid.NewGuid().ToString("N"));
+        await OpenTypedPathAsync();
+        if (_lastError is null || _path.Text != directory || _currentPath != directory ||
+            !ReferenceEquals(listing, _files) || !_upload.IsEnabled || !_newFolder.IsEnabled)
+            throw new Exception("Failed SFTP navigation left a mismatched address, listing or mutation target.");
+        await RunAsync(ct => LoadDirectoryAsync(directory, ct));
+        if (_lastError is not null) throw new Exception(_lastError);
         await VerifyFileContextMenuAsync();
     }
 

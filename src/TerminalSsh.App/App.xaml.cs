@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using TerminalSsh.Core;
 
 namespace TerminalSsh.App;
@@ -45,11 +46,28 @@ public partial class App : Application
                 })) throw new InvalidOperationException("The running window is closing. Try again after it exits.");
             });
             if (_instance is null) { Exit(); return; }
-            try
+            var legacyDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TerminalSsh");
+            while (true)
             {
-                await Storage.MigrateLegacyAsync(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TerminalSsh"));
+                try
+                {
+                    await Storage.MigrateLegacyAsync(legacyDirectory);
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    // At this point no workspace window or preference writer exists. Closing
+                    // the startup prompt leaves this profile eligible for migration next time.
+                    const uint retryCancelWarning = 0x00000005 | 0x00000030;
+                    const int retry = 4;
+                    var title = CoreText.Get("MicaShell — Configuration migration", "MicaShell — 配置迁移");
+                    if (MessageBox(0, ex.Message, title, retryCancelWarning) == retry) continue;
+                    _instance.Dispose();
+                    _instance = null;
+                    Exit();
+                    return;
+                }
             }
-            catch (Exception ex) { StartupWarning = ex.Message; }
             PreferenceStore = new(Storage.ConfigDirectory);
             try { Preferences = await PreferenceStore.LoadAsync(); }
             catch (Exception ex) { StartupWarning = ex.Message; }
@@ -72,6 +90,9 @@ public partial class App : Application
             error.Activate();
         }
     }
+
+    [DllImport("user32.dll", EntryPoint = "MessageBoxW", ExactSpelling = true, CharSet = CharSet.Unicode)]
+    private static extern int MessageBox(nint owner, string text, string caption, uint type);
 
     internal static string DataDirectory => Storage.RootDirectory;
     internal static void AcceptPreferences(AppPreferences preferences) => Preferences = preferences;

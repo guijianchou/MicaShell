@@ -43,6 +43,7 @@ internal static class RemoteWorkspaceChecks
             pass("SFTP upload/download preserve binary bytes and Unicode paths");
 
             await VerifySymbolicLinksAsync(workspace, localSource, runDirectory, fixtureRoot, pass);
+            await VerifyLargeDirectoryUploadAsync(workspace, localSource, fixtureRoot, pass);
 
             var replacement = Encoding.UTF8.GetBytes("replacement payload — 替换\n");
             await File.WriteAllBytesAsync(localSource, replacement);
@@ -176,6 +177,7 @@ internal static class RemoteWorkspaceChecks
         }
 
         await VerifyReplacementCleanupAsync(profile, credentials, store, UnexpectedPrompt, runDirectory, fixtureRoot, pass);
+        await VerifyDisconnectedUploadCleanupAsync(profile, credentials, store, UnexpectedPrompt, runDirectory, fixtureRoot, pass);
 
         var monitorOnlyProfile = profile.Clone();
         monitorOnlyProfile.Username = "smoke-monitor-only";
@@ -241,6 +243,8 @@ internal static class RemoteWorkspaceChecks
             "permission denied link is distinct from a missing target");
         Check((await workspace.ListDirectoryAsync(directory.FullPath)).Any(e => e.Name == "payload.txt"),
             "directory link navigation lists the real target");
+        await workspace.UploadAsync(localSource, directory.FullPath + "/via-parent.bin");
+        Check(File.Exists(Path.Combine(fixtureRoot, "link-target", "via-parent.bin")), "uploads via a directory link use its canonical parent");
         var downloaded = Path.Combine(runDirectory, "link-download.txt");
         await workspace.DownloadAsync(file.FullPath, downloaded);
         var target = Path.Combine(fixtureRoot, "link-target", "payload.txt");
@@ -248,6 +252,7 @@ internal static class RemoteWorkspaceChecks
         Check(SameHash(original, await File.ReadAllBytesAsync(downloaded)), "file link download follows target bytes");
         foreach (var link in new[] { directory, file, broken, denied })
             await MustFail(() => workspace.UploadAsync(localSource, link.FullPath, overwrite: true), "upload over symbolic link " + link.Name);
+        Check(!File.Exists(Path.Combine(fixtureRoot, "missing-link-target")), "upload over a dangling link never creates its absent target");
         Check(SameHash(original, await File.ReadAllBytesAsync(target)), "refused link replacement preserves target bytes");
         Check((await workspace.ListDirectoryAsync("/")).Count(e => e.IsSymbolicLink) == 4, "refused uploads preserve every link");
         await workspace.RenameAsync(file.FullPath, "/renamed-file-link");
@@ -262,6 +267,46 @@ internal static class RemoteWorkspaceChecks
             "directory/file link deletion keeps nonempty target and bytes");
         pass("SFTP resolves directory/file links, distinguishes broken/denied targets and refuses upload replacement");
         pass("SFTP renames and unlinks symbolic links without deleting or renaming their targets");
+    }
+
+    private static async Task VerifyLargeDirectoryUploadAsync(RemoteWorkspaceService workspace, string source,
+        string fixtureRoot, Action<string> pass)
+    {
+        var bulk = Directory.CreateDirectory(Path.Combine(fixtureRoot, "bulk-upload")).FullName;
+        for (var i = 0; i < 512; i++)
+            File.WriteAllText(Path.Combine(bulk, $"existing-{i:D4}"), "");
+        var scans = Path.Combine(Path.GetDirectoryName(fixtureRoot)!, "bulk-upload-scans.txt");
+        await workspace.UploadAsync(source, "/bulk-upload/new.bin");
+        await workspace.UploadAsync(source, "/bulk-upload/new.bin", overwrite: true);
+        Check(!File.Exists(scans), "upload checks and publication do not scan the parent directory");
+        var listing = await workspace.ListDirectoryAsync("/bulk-upload");
+        Check(listing.Count == 513 && File.ReadAllLines(scans).Length == 1, "one directory refresh lists all uploaded files");
+        pass("SFTP new and replacement uploads in a 512-entry directory need zero directory scans before the single refresh");
+    }
+
+    private static async Task VerifyDisconnectedUploadCleanupAsync(ConnectionProfile profile, Credentials credentials,
+        KnownHostsStore store, Func<HostKeyChallenge, Task<HostKeyDecision>> confirm, string runDirectory,
+        string fixtureRoot, Action<string> pass)
+    {
+        var original = "existing remote file"u8.ToArray();
+        var destination = Path.Combine(fixtureRoot, "drop-upload.bin");
+        await File.WriteAllBytesAsync(destination, original);
+        var source = Path.Combine(runDirectory, "drop-source.bin");
+        await File.WriteAllBytesAsync(source, new byte[1024 * 1024]);
+        var ledger = new RemoteUploadCleanupLedger();
+        await using (var prior = new RemoteWorkspaceService(profile, credentials, store, confirm, ledger))
+        {
+            await prior.ConnectAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            await MustFail(() => prior.UploadAsync(source, "/drop-upload.bin", overwrite: true), "connection dropped during upload");
+        }
+        var staging = Directory.GetFiles(fixtureRoot, ".drop-upload.bin.*.partial").Single();
+        var unrelated = Path.Combine(fixtureRoot, ".drop-upload.bin.unrelated.partial");
+        await File.WriteAllTextAsync(unrelated, "keep");
+        await using var next = new RemoteWorkspaceService(profile, credentials, store, confirm, ledger);
+        await next.ConnectAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        Check(!File.Exists(staging) && File.Exists(unrelated) && SameHash(original, await File.ReadAllBytesAsync(destination)),
+            "reconnect after transport loss cleans only the failed upload's staging file");
+        pass("Unrequested SSH transport loss during upload is recovered on the next authenticated workspace connection");
     }
 
     private static async Task VerifyReplacementCleanupAsync(ConnectionProfile profile, Credentials credentials,

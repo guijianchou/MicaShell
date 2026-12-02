@@ -64,6 +64,8 @@ try
         await output.WaitFor("SMOKE_READY");
         await session.SendAsync(Encoding.UTF8.GetBytes("roundtrip-你好\n"));
         await output.WaitFor("ECHO roundtrip-你好");
+        await session.SendAsync("__TRANSPORT_COUNT__\n"u8.ToArray());
+        await output.WaitFor("TOTAL_TRANSPORTS 2 END");
         Check(session.State == SessionState.Connected, "connected state after roundtrip");
         Pass("Password authentication, PTY shell, UTF-8 byte roundtrip");
 
@@ -78,6 +80,8 @@ try
         await Until(() => output.Count("SMOKE_READY") > previousReady, "reconnect after forced TCP close");
         Check(session.State == SessionState.Connected && states.Contains(SessionState.Reconnecting), "automatic reconnect state");
         Check(trustPrompts == 1, "saved trust re-used on reconnect");
+        await session.SendAsync("__TRANSPORT_COUNT__\n"u8.ToArray());
+        await output.WaitFor("TOTAL_TRANSPORTS 3 END");
         await session.SendAsync(Encoding.UTF8.GetBytes("after-reset\n"));
         await output.WaitFor("ECHO after-reset");
         Pass("Forced connection loss automatically reconnects; shell remains usable");
@@ -91,9 +95,12 @@ try
 
     await using (var session = new SshSession(profile, credentials, new KnownHostsStore(Path.Combine(directory, "trusted")), _ => throw new Exception("Saved trust unexpectedly prompted")))
     {
+        var output = new Capture(session);
         await session.ConnectAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        await session.SendAsync("__TRANSPORT_COUNT__\n"u8.ToArray());
+        await output.WaitFor("TOTAL_TRANSPORTS 4 END");
         await session.DisconnectAsync();
-        Pass("Known-host trust survives a new store/session instance");
+        Pass("An unknown shell host uses two transports, then reconnect and a new trusted session each use one");
     }
 
     await using (var session = new SshSession(profile, credentials, mismatchStore, _ => throw new Exception("Changed key must never prompt")))

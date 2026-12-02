@@ -641,13 +641,7 @@ internal sealed class TerminalPane : UserControl, IAsyncDisposable
             {
                 if (!args.IsSuccess) _ready.TrySetException(new InvalidOperationException(L.Text($"The terminal could not load: {args.WebErrorStatus}", $"终端加载失败：{args.WebErrorStatus}")));
             };
-            core.ProcessFailed += (_, _) =>
-            {
-                _rendererFailed = true;
-                _ready.TrySetException(new InvalidOperationException(L.Text("The terminal renderer stopped. Close this tab and open a new connection.", "终端渲染进程已退出。请关闭此标签后重新连接。")));
-                Error?.Invoke(L.Text("The terminal renderer stopped. Close this tab and open a new connection.", "终端渲染进程已退出。请关闭此标签后重新连接。"));
-                _ = DisconnectAsync();
-            };
+            core.ProcessFailed += async (_, args) => await HandleProcessFailureAsync(args.ProcessFailedKind);
             App.LogDiagnostic($"Terminal runtime: version={System.Reflection.Assembly.GetEntryAssembly()?.GetName().Version}, processPath={Environment.ProcessPath}, frontendHash={_frontendHash}, origin={_terminalPage.GetLeftPart(UriPartial.Authority)}");
             _web.Source = _terminalPage;
         }
@@ -722,6 +716,21 @@ internal sealed class TerminalPane : UserControl, IAsyncDisposable
             hash.AppendData(content);
         }
         return Convert.ToHexStringLower(hash.GetHashAndReset());
+    }
+
+    internal async Task HandleProcessFailureAsync(CoreWebView2ProcessFailedKind kind)
+    {
+        if (_disposed || _rendererFailed) return;
+        App.LogDiagnostic($"Terminal WebView2 process failure: {kind}");
+        // Only these exits destroy the top-level terminal document. WebView2 can
+        // recover its helpers and brief renderer stalls while SSH stays connected.
+        if (kind is not (CoreWebView2ProcessFailedKind.BrowserProcessExited or CoreWebView2ProcessFailedKind.RenderProcessExited)) return;
+        _rendererFailed = true;
+        var message = L.Text("The terminal renderer stopped. Close this tab and open a new connection.", "终端渲染进程已退出。请关闭此标签后重新连接。");
+        _ready.TrySetException(new InvalidOperationException(message));
+        Error?.Invoke(message);
+        try { await DisconnectAsync(); }
+        catch (Exception ex) { App.LogException(ex); }
     }
 
     public async Task ConnectAsync()

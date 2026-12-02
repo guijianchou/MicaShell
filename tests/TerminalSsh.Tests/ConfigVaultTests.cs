@@ -77,6 +77,64 @@ public sealed class ConfigVaultTests : IDisposable
         Assert.DoesNotContain("legacy.internal", upgraded);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WorkspaceLoadUpgradesLegacyFilesAndKeepsTheirValues(bool credentialsAlreadyEncrypted)
+    {
+        Directory.CreateDirectory(_directory);
+        var profile = new ConnectionProfile
+        {
+            Name = "Legacy", Host = "fixture.invalid", Username = "legacy-account", HasSavedCredential = true
+        };
+        var credential = new SavedCredential("legacy-password", "");
+        var connections = Path.Combine(_directory, "connections.json");
+        var credentials = Path.Combine(_directory, "credentials.vault");
+        using (var vault = new ConfigVault(_directory))
+        {
+            await File.WriteAllTextAsync(connections, JsonSerializer.Serialize(new[] { profile }));
+            if (credentialsAlreadyEncrypted)
+                await new CredentialStore(_directory, vault).SaveAsync(profile.Id, credential);
+            else
+                await File.WriteAllTextAsync(credentials, JsonSerializer.Serialize(
+                    new Dictionary<string, SavedCredential> { [profile.Id] = credential }));
+            Assert.Equal(profile.Id, Assert.Single(await new ProfileRepository(_directory, vault).LoadAsync()).Id);
+        }
+        foreach (var path in new[] { connections, credentials })
+        {
+            var bytes = await File.ReadAllTextAsync(path);
+            Assert.Contains("terminal-ssh-encrypted", bytes);
+            Assert.DoesNotContain(profile.Username, bytes);
+            Assert.DoesNotContain(credential.Password, bytes);
+        }
+        using var reopened = new ConfigVault(_directory);
+        Assert.Equal(profile.Username, Assert.Single(await new ProfileRepository(_directory, reopened).LoadAsync()).Username);
+        Assert.Equal(credential, await new CredentialStore(_directory, reopened).GetAsync(profile.Id));
+    }
+
+    [Fact]
+    public async Task MissingVaultKeyPreventsColdReadsAndFirstWritesBesideExistingCiphertext()
+    {
+        var path = Path.Combine(_directory, "known-hosts.json");
+        var key = Path.Combine(_directory, "vault-key.json");
+        using (var vault = new ConfigVault(_directory))
+            await new KnownHostsStore(_directory, vault).TrustAsync("fixture.invalid", 22, "ssh-ed25519", "SHA256:fixture");
+        var wrappedKey = await File.ReadAllBytesAsync(key);
+        var before = await File.ReadAllBytesAsync(path);
+        File.Delete(key);
+        using var reopened = new ConfigVault(_directory);
+        var hosts = new KnownHostsStore(_directory, reopened);
+        await Assert.ThrowsAsync<InvalidDataException>(() => hosts.GetFingerprintAsync("fixture.invalid", 22));
+        Assert.False(File.Exists(key));
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            new CredentialStore(_directory, reopened).SaveAsync("example", new("test", "")));
+        Assert.False(File.Exists(key));
+        Assert.False(File.Exists(Path.Combine(_directory, "credentials.vault")));
+        Assert.Equal(before, await File.ReadAllBytesAsync(path));
+        await File.WriteAllBytesAsync(key, wrappedKey);
+        Assert.Equal("SHA256:fixture", await hosts.GetFingerprintAsync("fixture.invalid", 22));
+    }
+
     [Fact]
     public async Task TamperedCiphertextOrSwappedPurposeFailsVerificationAndPreservesFile()
     {

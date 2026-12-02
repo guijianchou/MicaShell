@@ -26,6 +26,8 @@ public sealed class ConnectionProfile
     public string PrivateKeyPath { get; set; } = "";
     public bool HasVaultPrivateKey { get; set; }
     public bool HasSavedCredential { get; set; }
+    // Existing workspaces start at zero. Edits and clears invalidate saves from older connections.
+    public long CredentialRevision { get; set; }
     public int KeepAliveSeconds { get; set; } = 20;
     public bool AutoReconnect { get; set; } = true;
     public int ReconnectAttempts { get; set; } = 5;
